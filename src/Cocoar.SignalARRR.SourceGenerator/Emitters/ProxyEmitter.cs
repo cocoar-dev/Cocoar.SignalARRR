@@ -18,7 +18,7 @@ internal static class ProxyEmitter {
         sb.AppendLine("using System.Threading.Tasks;");
         sb.AppendLine("using Cocoar.SignalARRR.ProxyGenerator;");
         sb.AppendLine();
-        sb.AppendLine($"namespace {info.Namespace}.SignalARRR;");
+        sb.AppendLine($"namespace {info.GeneratedNamespace};");
         sb.AppendLine();
         sb.AppendLine($"[global::System.ComponentModel.EditorBrowsable(global::System.ComponentModel.EditorBrowsableState.Never)]");
         sb.AppendLine($"internal partial class {info.ProxyClassName} : global::{info.FullName}");

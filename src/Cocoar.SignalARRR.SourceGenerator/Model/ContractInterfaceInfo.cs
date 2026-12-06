@@ -4,7 +4,10 @@ using Cocoar.SignalARRR.SourceGenerator.Helpers;
 namespace Cocoar.SignalARRR.SourceGenerator.Model;
 
 internal readonly struct ContractInterfaceInfo : IEquatable<ContractInterfaceInfo> {
+    /// <summary>The contract's namespace; empty for a contract in the global namespace.</summary>
     public string Namespace { get; }
+    /// <summary>The namespace of the proxy and dispatcher generated for the contract.</summary>
+    public string GeneratedNamespace => Namespace.Length == 0 ? "SignalARRR" : Namespace + ".SignalARRR";
     public string InterfaceName { get; }
     public string FullName { get; }
     /// <summary>The name the interface is addressed by on the wire — [MessageName] if present, else <see cref="FullName"/>.</summary>

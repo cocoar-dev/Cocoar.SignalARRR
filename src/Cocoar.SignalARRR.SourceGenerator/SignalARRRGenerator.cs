@@ -130,7 +130,8 @@ public class SignalARRRGenerator : IIncrementalGenerator {
         CancellationToken ct) {
         ct.ThrowIfCancellationRequested();
 
-        var ns = interfaceSymbol.ContainingNamespace.ToDisplayString();
+        // The global namespace displays as "<global namespace>", which is no namespace a file can declare.
+        var ns = interfaceSymbol.ContainingNamespace.IsGlobalNamespace ? "" : interfaceSymbol.ContainingNamespace.ToDisplayString();
         var interfaceName = interfaceSymbol.Name;
         var fullName = interfaceSymbol.ToDisplayString();
 
@@ -197,7 +198,7 @@ public class SignalARRRGenerator : IIncrementalGenerator {
     }
 
     private static bool HasVisibleProxy(IAssemblySymbol assembly, Compilation compilation, ContractInterfaceInfo info) {
-        var proxy = assembly.GetTypeByMetadataName($"{info.Namespace}.SignalARRR.{info.ProxyClassName}");
+        var proxy = assembly.GetTypeByMetadataName($"{info.GeneratedNamespace}.{info.ProxyClassName}");
         return proxy != null && compilation.IsSymbolAccessibleWithin(proxy, compilation.Assembly);
     }
 

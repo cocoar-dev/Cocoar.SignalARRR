@@ -76,7 +76,7 @@ internal static class DispatcherEmitter {
         sb.AppendLine("#nullable enable");
         sb.AppendLine("#pragma warning disable CS1998 // Methods without Task or Stream arguments complete synchronously.");
         sb.AppendLine();
-        sb.AppendLine($"namespace {info.Namespace}.SignalARRR");
+        sb.AppendLine($"namespace {info.GeneratedNamespace}");
         sb.AppendLine("{");
         sb.AppendLine("    [global::System.ComponentModel.EditorBrowsable(global::System.ComponentModel.EditorBrowsableState.Never)]");
         sb.AppendLine($"    internal sealed class {info.DispatcherClassName} : {Runtime}.ContractDispatcher<global::{info.FullName}>");
