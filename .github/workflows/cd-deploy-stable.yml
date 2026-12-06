@@ -152,9 +152,9 @@ jobs:
     needs: [validate-release, test-multiplatform, test-swift]
     permissions:
       contents: read
-      # npm trusted publishing (OIDC): npm accepts this job by the repository and workflow file it
-      # was connected to, so there is no token that can expire. Connected once per package with
-      # `npm trust github`; see CONTRIBUTING.md, "Releasing".
+      # Trusted publishing (OIDC) for npm and NuGet: both accept this job by the repository and
+      # workflow file they were connected to, so there is no token that can expire. See
+      # CONTRIBUTING.md, "Releasing".
       id-token: write
     env:
       DOTNET_SKIP_FIRST_TIME_EXPERIENCE: '1'
@@ -217,9 +217,16 @@ jobs:
           path: ${{ github.workspace }}/artifacts
           retention-days: 7
 
+      # The key it hands out is valid for one hour: log in right before the push, not earlier.
+      - name: Log in to NuGet.org
+        id: nuget-login
+        uses: NuGet/login@v1
+        with:
+          user: bwi-cocoar
+
       - name: Push to NuGet.org
         env:
-          NUGET_API_KEY: ${{ secrets.NUGET_API_KEY }}
+          NUGET_API_KEY: ${{ steps.nuget-login.outputs.NUGET_API_KEY }}
         run: |
           shopt -s nullglob
           for p in "$GITHUB_WORKSPACE"/artifacts/*.nupkg "$GITHUB_WORKSPACE"/artifacts/*.snupkg; do
@@ -242,6 +249,8 @@ jobs:
     needs: [validate-release, test-multiplatform]
     permissions:
       contents: read
+      # NuGet trusted publishing (OIDC), as in the publish job.
+      id-token: write
     env:
       RELEASE_VERSION: ${{ needs.validate-release.outputs.version }}
 
@@ -265,9 +274,15 @@ jobs:
       - name: Pack FullFramework NuGet
         run: dotnet pack src/Cocoar.SignalARRR.Client.FullFramework/Cocoar.SignalARRR.Client.FullFramework.csproj -c Release -o artifacts -p:Version=${{ env.RELEASE_VERSION }}
 
+      - name: Log in to NuGet.org
+        id: nuget-login
+        uses: NuGet/login@v1
+        with:
+          user: bwi-cocoar
+
       - name: Push to NuGet.org
         env:
-          NUGET_API_KEY: ${{ secrets.NUGET_API_KEY }}
+          NUGET_API_KEY: ${{ steps.nuget-login.outputs.NUGET_API_KEY }}
         shell: bash
         run: |
           for p in artifacts/*.nupkg; do
