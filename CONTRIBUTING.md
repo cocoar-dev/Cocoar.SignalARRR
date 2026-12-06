@@ -60,6 +60,13 @@ npx npm@11.21.3 trust github @cocoar/signalarrr --file cd-deploy-stable.yml \
 npm drops a connection that has no successful publish within two days, so make it shortly before
 the next release.
 
+The NuGet packages are published through trusted publishing as well. On nuget.org, the account
+`bwi-cocoar` has a trusted publishing policy for the repository `cocoar-dev/Cocoar.SignalARRR` and
+the workflow `cd-deploy-stable.yml`, covering all of its packages. Both publish jobs
+(`Publish Packages` and `Publish FullFramework Package`) exchange their OIDC token for a NuGet key
+with the `NuGet/login` action right before the push; that key is valid for one hour. The `user`
+the action is given must be that account: change both together.
+
 The Kotlin packages (`dev.cocoar:signalarrr`, `dev.cocoar:signalarrr-ksp`) go to Maven Central
 through the Sonatype Central Portal, signed, with the repository secrets `MAVEN_CENTRAL_USERNAME`
 and `MAVEN_CENTRAL_PASSWORD` (a user token from the portal, not the login) and
