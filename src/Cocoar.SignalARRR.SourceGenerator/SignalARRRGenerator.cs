@@ -255,6 +255,8 @@ public class SignalARRRGenerator : IIncrementalGenerator {
             returnCategory: category,
             returnTypeFullName: method.ReturnType.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat),
             elementTypeFullName: elementType,
+            returnTypeSignature: method.ReturnType.ToSignatureString(),
+            elementTypeSignature: elementType == null ? null : ((INamedTypeSymbol)method.ReturnType).TypeArguments[0].ToSignatureString(),
             parameters: new EquatableArray<ContractParameterInfo>(parameters),
             typeParameterNames: new EquatableArray<string>(typeParameterNames),
             isInherited: isInherited,

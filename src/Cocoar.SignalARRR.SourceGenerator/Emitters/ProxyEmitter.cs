@@ -44,7 +44,7 @@ internal static class ProxyEmitter {
             : "";
 
         var parameters = string.Join(", ", method.Parameters.Select(FormatParameter));
-        var signature = $"    public {method.ReturnTypeFullName} {method.Name}{typeParams}({parameters})";
+        var signature = $"    public {method.ReturnTypeSignature} {method.Name}{typeParams}({parameters})";
         sb.AppendLine(signature);
 
         // Every parameter goes into the args array, CancellationToken included.
@@ -82,25 +82,25 @@ internal static class ProxyEmitter {
                 break;
 
             case ReturnTypeCategory.TaskOfT:
-                sb.AppendLine($"        => _helper.InvokeAsync<{method.ElementTypeFullName}>({methodNameExpr}, {argsExpr}, {genericArgsExpr}, {ctExpr});");
+                sb.AppendLine($"        => _helper.InvokeAsync<{method.ElementTypeSignature}>({methodNameExpr}, {argsExpr}, {genericArgsExpr}, {ctExpr});");
                 break;
 
             case ReturnTypeCategory.SyncReturn:
-                sb.AppendLine($"        => _helper.Invoke<{method.ReturnTypeFullName}>({methodNameExpr}, {argsExpr}, {genericArgsExpr}, {ctExpr});");
+                sb.AppendLine($"        => _helper.Invoke<{method.ReturnTypeSignature}>({methodNameExpr}, {argsExpr}, {genericArgsExpr}, {ctExpr});");
                 break;
 
             case ReturnTypeCategory.ChannelReader:
                 sb.AppendLine($"        => _helper.ToChannelReader(");
-                sb.AppendLine($"            _helper.StreamAsync<{method.ElementTypeFullName}>({methodNameExpr}, {argsExpr}, {genericArgsExpr}, {ctExpr}), {ctExpr});");
+                sb.AppendLine($"            _helper.StreamAsync<{method.ElementTypeSignature}>({methodNameExpr}, {argsExpr}, {genericArgsExpr}, {ctExpr}), {ctExpr});");
                 break;
 
             case ReturnTypeCategory.Observable:
                 sb.AppendLine($"        => _helper.ToObservable(");
-                sb.AppendLine($"            _helper.StreamAsync<{method.ElementTypeFullName}>({methodNameExpr}, {argsExpr}, {genericArgsExpr}, {ctExpr}));");
+                sb.AppendLine($"            _helper.StreamAsync<{method.ElementTypeSignature}>({methodNameExpr}, {argsExpr}, {genericArgsExpr}, {ctExpr}));");
                 break;
 
             case ReturnTypeCategory.AsyncEnumerable:
-                sb.AppendLine($"        => _helper.StreamAsync<{method.ElementTypeFullName}>({methodNameExpr}, {argsExpr}, {genericArgsExpr}, {ctExpr});");
+                sb.AppendLine($"        => _helper.StreamAsync<{method.ElementTypeSignature}>({methodNameExpr}, {argsExpr}, {genericArgsExpr}, {ctExpr});");
                 break;
         }
     }
