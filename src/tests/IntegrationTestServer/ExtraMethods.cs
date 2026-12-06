@@ -85,6 +85,9 @@ namespace IntegrationTestServer {
         public string ThrowRoomFull() =>
             throw new Cocoar.SignalARRR.Server.HARRRException("room_full", "The room is full.");
 
+        // An exception type of the application, exposed in Program.cs.
+        public string ThrowWorkflow() => throw new WorkflowException("Step 3 has no input.");
+
         // N-3 probes: what happens to a method's CancellationToken when the caller's connection
         // dies. The invoke path binds ConnectionAborted (token fires), the send path binds
         // ApplicationStopping (the work continues). State is polled via /__test/abort-probe.

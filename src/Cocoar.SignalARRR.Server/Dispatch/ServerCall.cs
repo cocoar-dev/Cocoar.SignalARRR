@@ -105,13 +105,13 @@ namespace Cocoar.SignalARRR.Server {
         }
 
         /// <summary>A streaming result; every item is authorized again before it goes out.</summary>
-        public IAsyncEnumerable<object> Stream<T>(IAsyncEnumerable<T> source) => new StreamingResult<T>(source, ClientContext, Method.Authorization);
+        public IAsyncEnumerable<object> Stream<T>(IAsyncEnumerable<T> source) => new StreamingResult<T>(source, ClientContext, Method.Authorization, _services.GetService<SignalARRRServerOptions>());
 
         /// <inheritdoc cref="Stream{T}(IAsyncEnumerable{T})"/>
-        public IAsyncEnumerable<object> Stream<T>(ChannelReader<T> source) => new StreamingResult<T>(source, ClientContext, Method.Authorization);
+        public IAsyncEnumerable<object> Stream<T>(ChannelReader<T> source) => new StreamingResult<T>(source, ClientContext, Method.Authorization, _services.GetService<SignalARRRServerOptions>());
 
         /// <inheritdoc cref="Stream{T}(IAsyncEnumerable{T})"/>
         public IAsyncEnumerable<object> Stream<T>(IObservable<T> source) =>
-            new StreamingResult<T>(source.AsChannelReaderInternal(CallCancellation), ClientContext, Method.Authorization);
+            new StreamingResult<T>(source.AsChannelReaderInternal(CallCancellation), ClientContext, Method.Authorization, _services.GetService<SignalARRRServerOptions>());
     }
 }

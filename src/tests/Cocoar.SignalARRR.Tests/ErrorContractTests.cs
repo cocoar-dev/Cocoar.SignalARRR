@@ -67,6 +67,96 @@ public class ErrorContractTests {
         Assert.Same(userThrown, HARRRException.Wrap(userThrown));
     }
 
+    // ---- Exposed exception types of the application ---------------------------------------
+
+    private sealed class WorkflowException : Exception {
+        public WorkflowException(string message, Exception? inner = null) : base(message, inner) { }
+    }
+
+    private class FactoryException : Exception {
+        public FactoryException(string message) : base(message) { }
+    }
+
+    private sealed class MachineFactoryException : FactoryException {
+        public MachineFactoryException(string message) : base(message) { }
+    }
+
+    private static SignalARRRServerOptions Options(Action<SignalARRRServerOptionsBuilder> configure) {
+        var builder = new SignalARRRServerOptionsBuilder();
+        configure(builder);
+        return builder;
+    }
+
+    [Fact]
+    public void An_exposed_exception_type_travels_with_its_code_and_message_but_not_its_causes() {
+        var options = Options(o => o.ExposeException<WorkflowException>("workflow_invalid"));
+
+        var wrapped = HARRRException.Wrap(
+            new WorkflowException("Step 3 has no input.", new InvalidOperationException("db at 10.0.0.5")), options);
+
+        Assert.Equal("workflow_invalid", wrapped.Error.Code);
+        Assert.Equal("Step 3 has no input.", wrapped.Error.Message);
+        Assert.Equal(typeof(WorkflowException).FullName, wrapped.Error.Type);
+        Assert.Null(wrapped.Error.InnerError);
+        Assert.Null(wrapped.CorrelationId);
+    }
+
+    [Fact]
+    public void A_derived_type_takes_the_code_of_its_nearest_exposed_base() {
+        var options = Options(o => o
+            .ExposeException<Exception>("anything")
+            .ExposeException<FactoryException>("factory_error"));
+
+        Assert.Equal("factory_error", HARRRException.Wrap(new MachineFactoryException("jammed"), options).Error.Code);
+    }
+
+    [Fact]
+    public void An_exception_that_is_not_exposed_stays_withheld() {
+        var options = Options(o => o.ExposeException<WorkflowException>("workflow_invalid"));
+
+        var wrapped = HARRRException.Wrap(new FactoryException("internal detail"), options);
+
+        Assert.Equal(HARRRErrorCodes.Internal, wrapped.Error.Code);
+        Assert.DoesNotContain("internal detail", wrapped.Error.Message);
+    }
+
+    [Fact]
+    public void A_recognized_pipeline_exception_keeps_its_framework_code() {
+        var options = Options(o => o.ExposeException<Exception>("anything"));
+
+        Assert.Equal(HARRRErrorCodes.Timeout, HARRRException.Wrap(new TimeoutException(), options).Error.Code);
+    }
+
+    [Fact]
+    public void An_aggregate_exception_is_never_exposed_because_its_message_repeats_its_causes() {
+        var options = Options(o => o.ExposeException<Exception>("anything"));
+
+        var wrapped = HARRRException.Wrap(new AggregateException("Batch failed",
+            new InvalidOperationException("secret-db-password"), new InvalidOperationException("secret-path")), options);
+
+        Assert.Equal(HARRRErrorCodes.Internal, wrapped.Error.Code);
+        Assert.DoesNotContain("secret", wrapped.Error.Message);
+        Assert.Throws<ArgumentException>(() => new SignalARRRServerOptionsBuilder().ExposeException<AggregateException>("batch_failed"));
+    }
+
+    [Fact]
+    public void Only_an_exception_the_pipeline_would_withhold_counts_as_exposed() {
+        var options = Options(o => o.ExposeException<Exception>("anything"));
+
+        Assert.True(HARRRException.IsExposed(new WorkflowException("x"), options));
+        Assert.False(HARRRException.IsExposed(new TimeoutException(), options));
+        Assert.False(HARRRException.IsExposed(new HARRRException("room_full", "full"), options));
+        Assert.False(HARRRException.IsExposed(new WorkflowException("x"), null));
+    }
+
+    [Theory]
+    [InlineData(HARRRErrorCodes.Internal)]
+    [InlineData(HARRRErrorCodes.Unauthorized)]
+    [InlineData("")]
+    public void A_framework_code_or_an_empty_code_is_refused(string code) {
+        Assert.Throws<ArgumentException>(() => new SignalARRRServerOptionsBuilder().ExposeException<WorkflowException>(code));
+    }
+
     // ---- Cause chain -----------------------------------------------------------------------
 
     // A recognized code is the precondition for seeing a chain at all — an unrecognized one is
