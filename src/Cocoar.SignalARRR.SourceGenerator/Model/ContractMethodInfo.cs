@@ -8,8 +8,12 @@ internal readonly struct ContractMethodInfo : IEquatable<ContractMethodInfo> {
     /// <summary>The name the member is addressed by on the wire — [MessageName] if present, else <see cref="Name"/>.</summary>
     public string WireName { get; }
     public ReturnTypeCategory ReturnCategory { get; }
+    /// <summary>The return type and its element type without nullable annotations: for typeof and the wire.</summary>
     public string ReturnTypeFullName { get; }
     public string? ElementTypeFullName { get; }
+    /// <summary>The same with the nullable annotations the contract declares: for the proxy that implements it.</summary>
+    public string ReturnTypeSignature { get; }
+    public string? ElementTypeSignature { get; }
     public EquatableArray<ContractParameterInfo> Parameters { get; }
     public EquatableArray<string> TypeParameterNames { get; }
     /// <summary>Declared by an interface the contract inherits rather than by the contract itself.</summary>
@@ -23,6 +27,8 @@ internal readonly struct ContractMethodInfo : IEquatable<ContractMethodInfo> {
         ReturnTypeCategory returnCategory,
         string returnTypeFullName,
         string? elementTypeFullName,
+        string returnTypeSignature,
+        string? elementTypeSignature,
         EquatableArray<ContractParameterInfo> parameters,
         EquatableArray<string> typeParameterNames,
         bool isInherited,
@@ -32,6 +38,8 @@ internal readonly struct ContractMethodInfo : IEquatable<ContractMethodInfo> {
         ReturnCategory = returnCategory;
         ReturnTypeFullName = returnTypeFullName;
         ElementTypeFullName = elementTypeFullName;
+        ReturnTypeSignature = returnTypeSignature;
+        ElementTypeSignature = elementTypeSignature;
         Parameters = parameters;
         TypeParameterNames = typeParameterNames;
         IsInherited = isInherited;
@@ -44,6 +52,8 @@ internal readonly struct ContractMethodInfo : IEquatable<ContractMethodInfo> {
         ReturnCategory == other.ReturnCategory &&
         ReturnTypeFullName == other.ReturnTypeFullName &&
         ElementTypeFullName == other.ElementTypeFullName &&
+        ReturnTypeSignature == other.ReturnTypeSignature &&
+        ElementTypeSignature == other.ElementTypeSignature &&
         Parameters.Equals(other.Parameters) &&
         TypeParameterNames.Equals(other.TypeParameterNames) &&
         IsInherited == other.IsInherited &&
@@ -57,6 +67,8 @@ internal readonly struct ContractMethodInfo : IEquatable<ContractMethodInfo> {
         hash = HashCombine.Combine(hash, (int)ReturnCategory);
         hash = HashCombine.Combine(hash, HashCombine.Of(ReturnTypeFullName));
         hash = HashCombine.Combine(hash, HashCombine.Of(ElementTypeFullName));
+        hash = HashCombine.Combine(hash, HashCombine.Of(ReturnTypeSignature));
+        hash = HashCombine.Combine(hash, HashCombine.Of(ElementTypeSignature));
         hash = HashCombine.Combine(hash, Parameters.GetHashCode());
         hash = HashCombine.Combine(hash, TypeParameterNames.GetHashCode());
         hash = HashCombine.Combine(hash, IsInherited ? 1 : 0);

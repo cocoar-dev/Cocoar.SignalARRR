@@ -130,7 +130,8 @@ public class SignalARRRGenerator : IIncrementalGenerator {
         CancellationToken ct) {
         ct.ThrowIfCancellationRequested();
 
-        var ns = interfaceSymbol.ContainingNamespace.ToDisplayString();
+        // The global namespace displays as "<global namespace>", which is no namespace a file can declare.
+        var ns = interfaceSymbol.ContainingNamespace.IsGlobalNamespace ? "" : interfaceSymbol.ContainingNamespace.ToDisplayString();
         var interfaceName = interfaceSymbol.Name;
         var fullName = interfaceSymbol.ToDisplayString();
 
@@ -197,7 +198,7 @@ public class SignalARRRGenerator : IIncrementalGenerator {
     }
 
     private static bool HasVisibleProxy(IAssemblySymbol assembly, Compilation compilation, ContractInterfaceInfo info) {
-        var proxy = assembly.GetTypeByMetadataName($"{info.Namespace}.SignalARRR.{info.ProxyClassName}");
+        var proxy = assembly.GetTypeByMetadataName($"{info.GeneratedNamespace}.{info.ProxyClassName}");
         return proxy != null && compilation.IsSymbolAccessibleWithin(proxy, compilation.Assembly);
     }
 
@@ -254,7 +255,9 @@ public class SignalARRRGenerator : IIncrementalGenerator {
             wireName: MessageName(method) ?? method.Name,
             returnCategory: category,
             returnTypeFullName: method.ReturnType.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat),
-            elementTypeFullName: elementType,
+            elementTypeFullName: elementType?.ToFullyQualifiedString(),
+            returnTypeSignature: method.ReturnType.ToSignatureString(),
+            elementTypeSignature: elementType?.ToSignatureString(),
             parameters: new EquatableArray<ContractParameterInfo>(parameters),
             typeParameterNames: new EquatableArray<string>(typeParameterNames),
             isInherited: isInherited,

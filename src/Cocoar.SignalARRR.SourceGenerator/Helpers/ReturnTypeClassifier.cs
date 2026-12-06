@@ -4,7 +4,7 @@ using Microsoft.CodeAnalysis;
 namespace Cocoar.SignalARRR.SourceGenerator.Helpers;
 
 internal static class ReturnTypeClassifier {
-    public static (ReturnTypeCategory Category, string? ElementType) Classify(ITypeSymbol returnType) {
+    public static (ReturnTypeCategory Category, ITypeSymbol? ElementType) Classify(ITypeSymbol returnType) {
         if (returnType.SpecialType == SpecialType.System_Void)
             return (ReturnTypeCategory.Void, null);
 
@@ -21,25 +21,25 @@ internal static class ReturnTypeClassifier {
 
             // Task<T>
             if (metadataName == "Task`1" && nsName == "System.Threading.Tasks") {
-                var elementType = namedType.TypeArguments[0].ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat);
+                var elementType = namedType.TypeArguments[0];
                 return (ReturnTypeCategory.TaskOfT, elementType);
             }
 
             // IObservable<T>
             if (metadataName == "IObservable`1" && nsName == "System") {
-                var elementType = namedType.TypeArguments[0].ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat);
+                var elementType = namedType.TypeArguments[0];
                 return (ReturnTypeCategory.Observable, elementType);
             }
 
             // ChannelReader<T>
             if (metadataName == "ChannelReader`1" && nsName == "System.Threading.Channels") {
-                var elementType = namedType.TypeArguments[0].ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat);
+                var elementType = namedType.TypeArguments[0];
                 return (ReturnTypeCategory.ChannelReader, elementType);
             }
 
             // IAsyncEnumerable<T>
             if (metadataName == "IAsyncEnumerable`1" && nsName == "System.Collections.Generic") {
-                var elementType = namedType.TypeArguments[0].ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat);
+                var elementType = namedType.TypeArguments[0];
                 return (ReturnTypeCategory.AsyncEnumerable, elementType);
             }
         }

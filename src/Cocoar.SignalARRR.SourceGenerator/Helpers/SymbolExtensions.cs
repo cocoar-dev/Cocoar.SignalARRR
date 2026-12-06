@@ -9,6 +9,13 @@ internal static class SymbolExtensions {
     public static string ToFullyQualifiedString(this ITypeSymbol symbol) =>
         symbol.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat);
 
+    // Fully qualified, with the ? of a nullable reference type: what a signature that implements the contract
+    // must say. Not for typeof, which takes no nullable reference type.
+    private static readonly SymbolDisplayFormat SignatureFormat =
+        SymbolDisplayFormat.FullyQualifiedFormat.AddMiscellaneousOptions(SymbolDisplayMiscellaneousOptions.IncludeNullableReferenceTypeModifier);
+
+    public static string ToSignatureString(this ITypeSymbol symbol) => symbol.ToDisplayString(SignatureFormat);
+
     /// <summary>The contract's own methods first, then those of every interface it inherits.</summary>
     public static IEnumerable<(IMethodSymbol Method, bool IsInherited)> GetAllInterfaceMethods(this INamedTypeSymbol interfaceSymbol) {
         foreach (var method in interfaceSymbol.GetMembers().OfType<IMethodSymbol>().Where(m => m.MethodKind == MethodKind.Ordinary))
@@ -31,13 +38,9 @@ internal static class SymbolExtensions {
 
         var clrTypeName = parameter.Type.ToFullyQualifiedString();
         var isStream = clrTypeName == "global::System.IO.Stream";
-        var typeFullName = clrTypeName;
-        if (parameter.NullableAnnotation == NullableAnnotation.Annotated
-            && !typeFullName.EndsWith("?"))
-            typeFullName += "?";
 
         return new ContractParameterInfo(
-            typeFullName: typeFullName,
+            typeFullName: parameter.Type.ToSignatureString(),
             name: parameter.Name,
             hasDefaultValue: parameter.HasExplicitDefaultValue,
             defaultValueLiteral: defaultValueLiteral,
