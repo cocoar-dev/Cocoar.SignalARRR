@@ -126,15 +126,21 @@ namespace Cocoar.SignalARRR.Server {
         /// <see cref="Common.HARRRErrorCodes.Internal"/>, its message withheld (see
         /// <see cref="HARRRException"/>). A type listed here, or derived from one, travels instead
         /// with its code, its type name and its own message; the messages of its inner exceptions
-        /// stay withheld. The nearest listed base type decides the code.
+        /// stay withheld. The nearest listed base type decides the code. An
+        /// <see cref="AggregateException"/> is never exposed: its message repeats those of the
+        /// exceptions it holds.
         /// </remarks>
-        public Dictionary<Type, string> ExposedExceptions { get; } = new Dictionary<Type, string>();
+        public IReadOnlyDictionary<Type, string> ExposedExceptions => _exposedExceptions;
+
+        private readonly Dictionary<Type, string> _exposedExceptions = new Dictionary<Type, string>();
+
+        internal void ExposeException(Type exceptionType, string code) => _exposedExceptions[exceptionType] = code;
 
         /// <summary>The code <paramref name="exception"/> travels under, or null when it is not exposed.</summary>
         internal string? ExposedCodeFor(Exception exception) {
-            if (ExposedExceptions.Count == 0) return null;
+            if (_exposedExceptions.Count == 0 || exception is AggregateException) return null;
             for (var type = exception.GetType(); type != null; type = type.BaseType) {
-                if (ExposedExceptions.TryGetValue(type, out var code)) return code;
+                if (_exposedExceptions.TryGetValue(type, out var code)) return code;
             }
             return null;
         }
@@ -184,7 +190,9 @@ namespace Cocoar.SignalARRR.Server {
             if (string.IsNullOrWhiteSpace(code)) throw new ArgumentException("The error code must not be empty.", nameof(code));
             if (code == Common.HARRRErrorCodes.Internal || Common.HARRRErrorCodes.Normalize(code) != Common.HARRRErrorCodes.Internal)
                 throw new ArgumentException($"'{code}' is an error code of SignalARRR itself; choose a code of the application.", nameof(code));
-            _options.ExposedExceptions[typeof(TException)] = code;
+            if (typeof(AggregateException).IsAssignableFrom(typeof(TException)))
+                throw new ArgumentException("An AggregateException cannot be exposed: its message repeats those of the exceptions it holds.", nameof(TException));
+            _options.ExposeException(typeof(TException), code);
             return this;
         }
 

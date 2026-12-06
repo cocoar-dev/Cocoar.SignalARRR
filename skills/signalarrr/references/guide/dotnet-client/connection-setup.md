@@ -155,7 +155,7 @@ builder.Services.AddSignalARRR(options => options
     .ExposeException<FactoryException>("factory_error"));
 ```
 
-A type derived from an exposed one travels too, under the code of its nearest exposed base type. The codes of SignalARRR itself are refused, and an exception the pipeline already recognizes (an `ArgumentException`, a `TimeoutException`) keeps its framework code.
+A type derived from an exposed one travels too, under the code of its nearest exposed base type. This holds for calls, for streams that fail after they started, and for hub methods called directly through SignalR. The codes of SignalARRR itself are refused, an exception the pipeline already recognizes (an `ArgumentException`, a `TimeoutException`) keeps its framework code, and an `AggregateException` is never exposed, because its message repeats those of the exceptions it holds.
 
 ## Connection events
 

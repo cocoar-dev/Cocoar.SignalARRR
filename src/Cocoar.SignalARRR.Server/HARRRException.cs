@@ -79,6 +79,19 @@ namespace Cocoar.SignalARRR.Server {
         }
 
         /// <summary>
+        /// Whether <paramref name="exception"/> travels as an exposed exception of the application:
+        /// for the paths that otherwise leave an exception to SignalR, a stream that fails while it
+        /// runs and a hub method called directly.
+        /// </summary>
+        internal static bool IsExposed(Exception exception, SignalARRRServerOptions? options) {
+            if (options == null) return false;
+            var unwrapped = UnwrapInvocationLayers(exception);
+            return unwrapped is not HARRRException
+                && MapCode(unwrapped) == HARRRErrorCodes.Internal
+                && options.ExposedCodeFor(unwrapped) != null;
+        }
+
+        /// <summary>
         /// Peels reflection wrappers only. The old code used <c>GetBaseException()</c>, which
         /// also flattened *every* meaningful intermediate cause; this removes just the layers the
         /// invocation machinery adds around what the method actually threw.

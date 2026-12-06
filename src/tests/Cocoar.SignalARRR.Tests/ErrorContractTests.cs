@@ -127,6 +127,28 @@ public class ErrorContractTests {
         Assert.Equal(HARRRErrorCodes.Timeout, HARRRException.Wrap(new TimeoutException(), options).Error.Code);
     }
 
+    [Fact]
+    public void An_aggregate_exception_is_never_exposed_because_its_message_repeats_its_causes() {
+        var options = Options(o => o.ExposeException<Exception>("anything"));
+
+        var wrapped = HARRRException.Wrap(new AggregateException("Batch failed",
+            new InvalidOperationException("secret-db-password"), new InvalidOperationException("secret-path")), options);
+
+        Assert.Equal(HARRRErrorCodes.Internal, wrapped.Error.Code);
+        Assert.DoesNotContain("secret", wrapped.Error.Message);
+        Assert.Throws<ArgumentException>(() => new SignalARRRServerOptionsBuilder().ExposeException<AggregateException>("batch_failed"));
+    }
+
+    [Fact]
+    public void Only_an_exception_the_pipeline_would_withhold_counts_as_exposed() {
+        var options = Options(o => o.ExposeException<Exception>("anything"));
+
+        Assert.True(HARRRException.IsExposed(new WorkflowException("x"), options));
+        Assert.False(HARRRException.IsExposed(new TimeoutException(), options));
+        Assert.False(HARRRException.IsExposed(new HARRRException("room_full", "full"), options));
+        Assert.False(HARRRException.IsExposed(new WorkflowException("x"), null));
+    }
+
     [Theory]
     [InlineData(HARRRErrorCodes.Internal)]
     [InlineData(HARRRErrorCodes.Unauthorized)]

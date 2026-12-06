@@ -77,5 +77,29 @@ namespace Cocoar.SignalARRR.IntegrationTests {
             Assert.NotEqual("System.InvalidOperationException", error.Type);
             Assert.DoesNotContain("This operation is not allowed", error.Message);
         }
+
+        [Fact]
+        public async Task StructuredError_ExposedApplicationException_TravelsWithItsCode() {
+            var ct = TestContext.Current.CancellationToken;
+            var ex = await Assert.ThrowsAsync<HARRRRemoteException>(async () => {
+                await _connection.InvokeCoreAsync<string>(
+                    new Cocoar.SignalARRR.Common.ClientRequestMessage("ExtraMethods.ThrowWorkflow"), ct);
+            });
+
+            Assert.Equal("workflow_invalid", ex.Error.Code);
+            Assert.Equal("Step 3 has no input.", ex.Error.Message);
+        }
+
+        [Fact]
+        public async Task StructuredError_ExposedApplicationException_FromAHubMethodCalledDirectly() {
+            var ct = TestContext.Current.CancellationToken;
+            var ex = await Assert.ThrowsAsync<HubException>(async () => {
+                await _connection.AsSignalRHubConnection().InvokeAsync<string>("ThrowWorkflowDirect", ct);
+            });
+
+            var error = Cocoar.SignalARRR.Common.HARRRError.Parse(ex);
+            Assert.Equal("workflow_invalid", error.Code);
+            Assert.Equal("Step 3 has no input.", error.Message);
+        }
     }
 }

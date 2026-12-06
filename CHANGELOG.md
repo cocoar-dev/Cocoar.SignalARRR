@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- **`ExposeException<T>(code)` lets an exception type of the application reach the client**: an exception the pipeline does not recognize still reaches the client as `internal` with its message withheld, but a type exposed with `AddSignalARRR(o => o.ExposeException<WorkflowException>("workflow_invalid"))`, or derived from one, travels with that code, its type name and its own message; its inner exceptions stay withheld. Server methods no longer need to catch such exceptions and throw a `HARRRException` instead.
+- **`ExposeException<T>(code)` lets an exception type of the application reach the client**: an exception the pipeline does not recognize still reaches the client as `internal` with its message withheld, but a type exposed with `AddSignalARRR(o => o.ExposeException<WorkflowException>("workflow_invalid"))`, or derived from one, travels with that code, its type name and its own message, also from a stream that fails after it started and from a hub method called directly; its inner exceptions stay withheld, and an `AggregateException` is never exposed. Server methods no longer need to catch such exceptions and throw a `HARRRException` instead.
 
 ### Fixed
 

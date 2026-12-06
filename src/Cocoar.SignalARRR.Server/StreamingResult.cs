@@ -1,4 +1,4 @@
-﻿using System.Collections.Generic;
+using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Channels;
 using Cocoar.SignalARRR.Common.Exceptions;
@@ -25,18 +25,20 @@ namespace Cocoar.SignalARRR.Server {
     /// </remarks>
     internal class StreamingResult<T> : StreamingResult {
         private readonly ExtensionMethods.SignalARRRAuthorizationPlan _authorization;
+        private readonly SignalARRRServerOptions? _options;
 
         private readonly IAsyncEnumerable<T>? _enumerable;
         private readonly ChannelReader<T>? _channelReader;
 
         public ClientContext ClientContext { get; }
 
-        private StreamingResult(ClientContext clientContext, ExtensionMethods.SignalARRRAuthorizationPlan authorization) {
+        private StreamingResult(ClientContext clientContext, ExtensionMethods.SignalARRRAuthorizationPlan authorization, SignalARRRServerOptions? options) {
             _authorization = authorization;
+            _options = options;
             ClientContext = clientContext;
         }
 
-        public StreamingResult(IAsyncEnumerable<T> enumerable, ClientContext clientContext, ExtensionMethods.SignalARRRAuthorizationPlan authorization) : this(clientContext, authorization) {
+        public StreamingResult(IAsyncEnumerable<T> enumerable, ClientContext clientContext, ExtensionMethods.SignalARRRAuthorizationPlan authorization, SignalARRRServerOptions? options) : this(clientContext, authorization, options) {
             _enumerable = enumerable;
         }
 
@@ -44,7 +46,7 @@ namespace Cocoar.SignalARRR.Server {
         /// Kept as a reader rather than converted here: <c>ReadAllAsync</c> takes the token, and at
         /// construction time there is none to give it.
         /// </summary>
-        public StreamingResult(ChannelReader<T> channelReader, ClientContext clientContext, ExtensionMethods.SignalARRRAuthorizationPlan authorization) : this(clientContext, authorization) {
+        public StreamingResult(ChannelReader<T> channelReader, ClientContext clientContext, ExtensionMethods.SignalARRRAuthorizationPlan authorization, SignalARRRServerOptions? options) : this(clientContext, authorization, options) {
             _channelReader = channelReader;
         }
 
@@ -53,7 +55,18 @@ namespace Cocoar.SignalARRR.Server {
             var source = _enumerable ?? _channelReader!.ReadAllAsync(cancellationToken);
             var enumerator = source.GetAsyncEnumerator(cancellationToken);
             try {
-                while (await enumerator.MoveNextAsync()) {
+                while (true) {
+                    // An exception type the application exposed reaches the client with its code and
+                    // message also when the stream fails after it started; anything else stays
+                    // SignalR's, as before.
+                    bool hasNext;
+                    try {
+                        hasNext = await enumerator.MoveNextAsync();
+                    } catch (System.Exception exception) when (HARRRException.IsExposed(exception, _options)) {
+                        throw HARRRException.Wrap(exception, _options);
+                    }
+                    if (!hasNext) break;
+
                     var authResult = await ClientContext.TryAuthenticate(_authorization);
                     if (!authResult.Succeeded) {
                         throw new UnauthorizedException();

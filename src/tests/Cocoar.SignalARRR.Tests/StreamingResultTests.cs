@@ -81,7 +81,7 @@ public class StreamingResultTests {
     /// </summary>
     [Fact]
     public async Task An_enumerable_source_observes_the_stream_token() {
-        var streamingResult = new StreamingResult<int>(Forever(), UnauthenticatedContext(), UnrestrictedMethod());
+        var streamingResult = new StreamingResult<int>(Forever(), UnauthenticatedContext(), UnrestrictedMethod(), null);
 
         Assert.True(await StopsWhenCancelled(streamingResult),
             "The stream kept running after cancellation, so the token never reached the source.");
@@ -117,7 +117,7 @@ public class StreamingResultTests {
         }, CancellationToken.None);
 
         try {
-            var streamingResult = new StreamingResult<int>(channel.Reader, UnauthenticatedContext(), UnrestrictedMethod());
+            var streamingResult = new StreamingResult<int>(channel.Reader, UnauthenticatedContext(), UnrestrictedMethod(), null);
 
             Assert.True(await StopsWhenCancelled(streamingResult),
                 "The stream kept running after cancellation, so the token never reached the channel reader.");
@@ -125,5 +125,47 @@ public class StreamingResultTests {
             producerStopped.Cancel();
             await producer;
         }
+    }
+
+    // ---- A stream that fails after it started --------------------------------------------------
+
+    private sealed class WorkflowException : Exception {
+        public WorkflowException(string message) : base(message) { }
+    }
+
+    private static async IAsyncEnumerable<int> FailsAfterOne(Exception exception) {
+        yield return 1;
+        await Task.Yield();
+        throw exception;
+    }
+
+    private static async Task<Exception> FailureOf(StreamingResult streamingResult) {
+        var enumerator = streamingResult.GetAsyncEnumerator();
+        Assert.True(await enumerator.MoveNextAsync());
+        return await Assert.ThrowsAnyAsync<Exception>(async () => await enumerator.MoveNextAsync());
+    }
+
+    [Fact]
+    public async Task An_exposed_exception_thrown_mid_stream_travels_with_its_code() {
+        var builder = new SignalARRRServerOptionsBuilder().ExposeException<WorkflowException>("workflow_invalid");
+        SignalARRRServerOptions options = builder;
+
+        var failure = await FailureOf(new StreamingResult<int>(
+            FailsAfterOne(new WorkflowException("Step 3 has no input.")), UnauthenticatedContext(), UnrestrictedMethod(), options));
+
+        var wrapped = Assert.IsType<HARRRException>(failure);
+        Assert.Equal("workflow_invalid", wrapped.Error.Code);
+        Assert.Equal("Step 3 has no input.", wrapped.Error.Message);
+    }
+
+    [Fact]
+    public async Task An_exception_that_is_not_exposed_stays_as_it_was_mid_stream() {
+        SignalARRRServerOptions options = new SignalARRRServerOptionsBuilder().ExposeException<WorkflowException>("workflow_invalid");
+        var original = new InvalidOperationException("internal detail");
+
+        var failure = await FailureOf(new StreamingResult<int>(
+            FailsAfterOne(original), UnauthenticatedContext(), UnrestrictedMethod(), options));
+
+        Assert.Same(original, failure);
     }
 }

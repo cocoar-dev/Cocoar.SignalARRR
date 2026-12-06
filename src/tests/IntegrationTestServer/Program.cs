@@ -56,7 +56,9 @@ builder.Services.AddSignalR()
     .AddMessagePackProtocol();
 builder.Services.AddSingleton<IUserIdProvider, QueryStringUserIdProvider>();
 
-builder.Services.AddSignalARRR(b => b.AddServerMethodsFrom(typeof(TestHub).Assembly));
+builder.Services.AddSignalARRR(b => b
+    .AddServerMethodsFrom(typeof(TestHub).Assembly)
+    .ExposeException<WorkflowException>("workflow_invalid"));
 builder.Services.AddSignalARRRHealthChecks();
 
 // A cluster subject plus a process-lifetime subscriber, so the multi-node tests can raise an
