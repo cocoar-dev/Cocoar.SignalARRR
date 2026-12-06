@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- **A generated proxy keeps the nullable return types of its contract**: `Task<Item?>`, `Item?`, `Task<string?[]>` or `IAsyncEnumerable<Item?>` lost their `?` in the proxy, which then implemented the contract with warning CS8613 and told callers that an answer could never be null.
+- **A generated proxy keeps the nullable types of its contract**: `Task<Item?>`, `Item?`, `Task<string?[]>` or `IAsyncEnumerable<Item?>` lost their `?` in the proxy, which then implemented the contract with warning CS8613 and told callers that an answer could never be null. Parameters kept only a top-level `?`: `List<string?>` or `Dictionary<string, Item?>` became `List<string>` and `Dictionary<string, Item>`, with warning CS8614 in the proxy and CS8620 in the dispatcher.
 
 ---
 

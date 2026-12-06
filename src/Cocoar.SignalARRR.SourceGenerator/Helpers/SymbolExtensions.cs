@@ -38,13 +38,9 @@ internal static class SymbolExtensions {
 
         var clrTypeName = parameter.Type.ToFullyQualifiedString();
         var isStream = clrTypeName == "global::System.IO.Stream";
-        var typeFullName = clrTypeName;
-        if (parameter.NullableAnnotation == NullableAnnotation.Annotated
-            && !typeFullName.EndsWith("?"))
-            typeFullName += "?";
 
         return new ContractParameterInfo(
-            typeFullName: typeFullName,
+            typeFullName: parameter.Type.ToSignatureString(),
             name: parameter.Name,
             hasDefaultValue: parameter.HasExplicitDefaultValue,
             defaultValueLiteral: defaultValueLiteral,
