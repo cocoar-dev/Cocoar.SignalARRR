@@ -40,6 +40,7 @@ namespace Cocoar.SignalARRR.Server {
 
         private ClientContext? _clientContext;
 
+        private readonly SignalARRRServerOptions? _options;
         private readonly bool _logClientIpAddresses;
 
         /// <summary>
@@ -88,7 +89,8 @@ namespace Cocoar.SignalARRR.Server {
             Logger = LoggerCache.For(serviceProvider, GetType());
 
             // An IP address is personal data; it only appears in logs when the consumer opted in.
-            _logClientIpAddresses = serviceProvider.GetService<SignalARRRServerOptions>()?.LogClientIpAddresses ?? false;
+            _options = serviceProvider.GetService<SignalARRRServerOptions>();
+            _logClientIpAddresses = _options?.LogClientIpAddresses ?? false;
 
             // The table AddSignalARRR built from the generated dispatch for this hub.
             Methods = serviceProvider.GetService<ServerMethodTables>()?.For(GetType()) ?? ServerMethodTable.Empty;
@@ -252,7 +254,7 @@ namespace Cocoar.SignalARRR.Server {
 
             } catch (Exception ex) {
                 invocation.RecordFailure(ex);
-                var wrapped = HARRRException.Wrap(ex);
+                var wrapped = HARRRException.Wrap(ex, _options);
                 Logger.LogError(
                     ex,
                     "Error invoking message '{Method}' from ConnectionId: {ConnectionId}. Correlation id: {CorrelationId}",
@@ -285,7 +287,7 @@ namespace Cocoar.SignalARRR.Server {
 
             } catch (Exception ex) {
                 invocation.RecordFailure(ex);
-                var wrapped = HARRRException.Wrap(ex);
+                var wrapped = HARRRException.Wrap(ex, _options);
                 Logger.LogError(
                     ex,
                     "Error invoking message result '{Method}' from ConnectionId: {ConnectionId}. Correlation id: {CorrelationId}",
@@ -334,7 +336,7 @@ namespace Cocoar.SignalARRR.Server {
 
             } catch (Exception ex) {
                 invocation.RecordFailure(ex);
-                var wrapped = HARRRException.Wrap(ex);
+                var wrapped = HARRRException.Wrap(ex, _options);
                 Logger.LogError(
                     ex,
                     "Error sending message '{Method}' from ConnectionId: {ConnectionId}. Correlation id: {CorrelationId}",
@@ -372,7 +374,7 @@ namespace Cocoar.SignalARRR.Server {
 
             } catch (Exception ex) {
                 invocation.RecordFailure(ex);
-                var wrapped = HARRRException.Wrap(ex);
+                var wrapped = HARRRException.Wrap(ex, _options);
                 Logger.LogError(
                     ex,
                     "Error streaming message '{Method}' from ConnectionId: {ConnectionId}. Correlation id: {CorrelationId}",

@@ -116,6 +116,29 @@ namespace Cocoar.SignalARRR.Server {
         /// </summary>
         public TimeSpan StreamIdleTimeout { get; set; } = TimeSpan.FromMinutes(10);
 
+        /// <summary>
+        /// Exception types of the application whose message reaches the client, each with the
+        /// error code it travels under. Empty by default. Filled with
+        /// <see cref="SignalARRRServerOptionsBuilder.ExposeException{TException}"/>.
+        /// </summary>
+        /// <remarks>
+        /// An exception the pipeline does not recognize reaches the client as
+        /// <see cref="Common.HARRRErrorCodes.Internal"/>, its message withheld (see
+        /// <see cref="HARRRException"/>). A type listed here, or derived from one, travels instead
+        /// with its code, its type name and its own message; the messages of its inner exceptions
+        /// stay withheld. The nearest listed base type decides the code.
+        /// </remarks>
+        public Dictionary<Type, string> ExposedExceptions { get; } = new Dictionary<Type, string>();
+
+        /// <summary>The code <paramref name="exception"/> travels under, or null when it is not exposed.</summary>
+        internal string? ExposedCodeFor(Exception exception) {
+            if (ExposedExceptions.Count == 0) return null;
+            for (var type = exception.GetType(); type != null; type = type.BaseType) {
+                if (ExposedExceptions.TryGetValue(type, out var code)) return code;
+            }
+            return null;
+        }
+
     }
 
     public class SignalARRRServerOptionsBuilder {
@@ -144,6 +167,24 @@ namespace Cocoar.SignalARRR.Server {
         /// </summary>
         public SignalARRRServerOptionsBuilder WithAuthCacheDuration(TimeSpan duration) {
             _options.AuthCacheDuration = duration;
+            return this;
+        }
+
+        /// <summary>
+        /// Lets exceptions of type <typeparamref name="TException"/>, and of the types derived from
+        /// it, reach the client with <paramref name="code"/> and their own message, instead of the
+        /// withheld <see cref="Common.HARRRErrorCodes.Internal"/> error. For an exception type of
+        /// the application whose message is meant for the caller, so that server methods need not
+        /// catch it and throw a <see cref="HARRRException"/> instead. See
+        /// <see cref="SignalARRRServerOptions.ExposedExceptions"/>.
+        /// </summary>
+        /// <param name="code">The error code it travels under, in lower_snake_case; not one of the
+        /// codes in <see cref="Common.HARRRErrorCodes"/>.</param>
+        public SignalARRRServerOptionsBuilder ExposeException<TException>(string code) where TException : Exception {
+            if (string.IsNullOrWhiteSpace(code)) throw new ArgumentException("The error code must not be empty.", nameof(code));
+            if (code == Common.HARRRErrorCodes.Internal || Common.HARRRErrorCodes.Normalize(code) != Common.HARRRErrorCodes.Internal)
+                throw new ArgumentException($"'{code}' is an error code of SignalARRR itself; choose a code of the application.", nameof(code));
+            _options.ExposedExceptions[typeof(TException)] = code;
             return this;
         }
 

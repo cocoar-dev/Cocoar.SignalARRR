@@ -136,6 +136,7 @@ A connection the server rejects at negotiate — 401 or 403 for a missing or inv
 | Code | What the client sees |
 |------|----------------------|
 | A code you threw yourself — `new HARRRException("room_full", "The room is full")` | Your code and your message, verbatim |
+| A code you gave an exception type of your application — `ExposeException<WorkflowException>("workflow_invalid")` | Your code, the exception's type name and its own message; not its inner exceptions |
 | A framework code — `unauthorized`, `timeout`, `cancelled`, `argument_binding_failed`, `method_not_found`, `no_client_responded`, `upload_slot_limit_reached` | The message the pipeline produced, plus the nested cause chain |
 | `internal` — the invoked method threw something the pipeline does not recognize | A fixed sentence and a correlation id. Nothing else. |
 
@@ -144,6 +145,17 @@ A connection the server rejects at negotiate — 401 or 403 for a missing or inv
 > `internal` used to carry the exception's own type and message. That routinely put a `SqlException` naming the database server, or a `FileNotFoundException` naming an absolute path, in front of any caller authorized to make the call — which is what SignalR's `EnableDetailedErrors=false` default exists to prevent.
 >
 > The exception is now logged on the server under the same correlation id the client is shown, so nothing is lost — it moves from somewhere the caller can read to somewhere the operator can. If you want a specific failure to reach the client, say so explicitly by throwing `HARRRException(code, message)`.
+
+When the exceptions meant for the caller are types of your application that should not depend on SignalARRR, expose them once on the server instead of catching them in every method:
+
+```csharp
+builder.Services.AddSignalARRR(options => options
+    .AddServerMethodsFrom(typeof(Program).Assembly)
+    .ExposeException<WorkflowException>("workflow_invalid")
+    .ExposeException<FactoryException>("factory_error"));
+```
+
+A type derived from an exposed one travels too, under the code of its nearest exposed base type. The codes of SignalARRR itself are refused, and an exception the pipeline already recognizes (an `ArgumentException`, a `TimeoutException`) keeps its framework code.
 
 ## Connection events
 

@@ -33,7 +33,10 @@ namespace Cocoar.SignalARRR.Server {
         /// </summary>
         public string? CorrelationId { get; }
 
-        public HARRRException(Exception exception) : this(BuildError(exception)) {
+        public HARRRException(Exception exception) : this(BuildError(exception, null)) {
+        }
+
+        private HARRRException(Exception exception, SignalARRRServerOptions? options) : this(BuildError(exception, options)) {
         }
 
         /// <summary>
@@ -63,9 +66,16 @@ namespace Cocoar.SignalARRR.Server {
         /// structured error (a user-thrown <see cref="HARRRException"/>, or one the pipeline
         /// wrapped earlier) passes through unchanged instead of being serialized into itself.
         /// </summary>
-        public static HARRRException Wrap(Exception exception) {
+        public static HARRRException Wrap(Exception exception) => Wrap(exception, null);
+
+        /// <summary>
+        /// Wraps an exception for the wire as <see cref="Wrap(Exception)"/> does, and lets through
+        /// the message of an exception type <paramref name="options"/> exposes (see
+        /// <see cref="SignalARRRServerOptions.ExposedExceptions"/>).
+        /// </summary>
+        public static HARRRException Wrap(Exception exception, SignalARRRServerOptions? options) {
             var unwrapped = UnwrapInvocationLayers(exception);
-            return unwrapped as HARRRException ?? new HARRRException(unwrapped);
+            return unwrapped as HARRRException ?? new HARRRException(unwrapped, options);
         }
 
         /// <summary>
@@ -107,10 +117,12 @@ namespace Cocoar.SignalARRR.Server {
         /// Nothing is lost — it moves from a place the caller can read to a place the operator can.
         /// Application errors are unaffected: throw
         /// <c>new HARRRException("room_full", "The room is full")</c> and both halves reach the
-        /// client verbatim, which is what that constructor is for.
+        /// client verbatim, which is what that constructor is for. An exception type of the
+        /// application that should not know SignalARRR is exposed instead with
+        /// <c>ExposeException&lt;T&gt;("code")</c> when the server is set up.
         /// </para>
         /// </remarks>
-        private static (HARRRError Error, string? CorrelationId) BuildError(Exception exception) {
+        private static (HARRRError Error, string? CorrelationId) BuildError(Exception exception, SignalARRRServerOptions? options) {
             var code = MapCode(exception);
 
             if (code != HARRRErrorCodes.Internal) {
@@ -118,6 +130,14 @@ namespace Cocoar.SignalARRR.Server {
                 detailed.Version = 1;
                 detailed.Code = code;
                 return (detailed, null);
+            }
+
+            // The application declared this type's message fit for the caller; its causes it did not.
+            if (options?.ExposedCodeFor(exception) is { } exposedCode) {
+                var exposed = ToErrorNode(exception, 1);
+                exposed.Version = 1;
+                exposed.Code = exposedCode;
+                return (exposed, null);
             }
 
             // Short and copyable: this ends up in a bug report typed by hand, not in a parser.
