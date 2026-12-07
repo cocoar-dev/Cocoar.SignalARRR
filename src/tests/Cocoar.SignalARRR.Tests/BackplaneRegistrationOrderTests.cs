@@ -32,6 +32,14 @@ namespace Cocoar.SignalARRR.Tests {
             public Task<IReadOnlyList<SignalARRRBackplaneInvokeResult>> InvokeQueryAsync(Type hubType, SignalARRRBackplaneTargetKind targetKind, ServerRequestMessage message, Type resultType, string? groupName = null, string? userId = null, bool singleResult = false, CancellationToken cancellationToken = default) => Task.FromResult<IReadOnlyList<SignalARRRBackplaneInvokeResult>>(Array.Empty<SignalARRRBackplaneInvokeResult>());
             public Task PublishGroupCommandAsync(Type? hubType, string connectionId, string groupName, SignalARRRBackplaneGroupAction action, CancellationToken cancellationToken = default) => Task.CompletedTask;
             public Task<IReadOnlyList<string>> GetActiveNodesAsync(CancellationToken cancellationToken = default) => Task.FromResult<IReadOnlyList<string>>(Array.Empty<string>());
+            public Task PublishInstanceOnlineAsync(string instanceId) => Task.CompletedTask;
+
+            public Task<bool> DeliverDurableCallAsync(string nodeId, string instanceId, string connectionId, string callId,
+                DurableRequestMessage? request, CancellationToken cancellationToken) => Task.FromResult(false);
+
+            public Task ForwardDurableOutcomeAsync(string nodeId, string instanceId, string connectionId, string callId,
+                DurableOutcome outcome, CancellationToken cancellationToken) => Task.CompletedTask;
+
             public Task PublishClusterEventAsync(string subject, string payloadJson, CancellationToken cancellationToken = default) => Task.CompletedTask;
         }
 

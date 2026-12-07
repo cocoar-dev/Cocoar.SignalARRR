@@ -33,6 +33,8 @@ namespace Cocoar.SignalARRR.Server {
         /// <summary>The hub protocol's JSON options, whose resolvers know the app's types.</summary>
         internal System.Text.Json.JsonSerializerOptions PayloadOptions => _serviceProvider.GetRequiredService<ServerPayloadOptions>().Options;
 
+        internal DurableCallRegistry? DurableCalls => _serviceProvider.GetService<DurableCallRegistry>();
+
         public bool HasLocalConnection(string connectionId, Type? hubType) {
             var client = _clientManager.GetClient(connectionId);
             return client != null && (hubType == null || client.HARRRType == hubType);

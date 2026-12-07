@@ -249,6 +249,7 @@ namespace Cocoar.SignalARRR.Server {
             }
 
             if (_started) {
+                _localDispatcher.DurableCalls?.FenceOwnershipLease();
                 try {
                     await CleanupNodeAsync(NodeId, cancellationToken).ConfigureAwait(false);
                 } catch (Exception ex) when (ex is not OperationCanceledException) {
@@ -309,12 +310,6 @@ namespace Cocoar.SignalARRR.Server {
             var routing = await ResolveConnectionOrThrowAsync(new[] { connectionId }, cancellationToken).ConfigureAwait(false);
             hubType ??= ResolveHubType(routing.HubType);
 
-            var requestId = Guid.NewGuid();
-            var pending = new PendingInvoke(resultType);
-            if (!_pendingInvocations.TryAdd(requestId, pending)) {
-                throw new InvalidOperationException("Could not register backplane invoke request.");
-            }
-
             var envelope = new SignalARRRBackplaneEnvelope {
                 OriginNodeId = NodeId,
                 TargetNodeId = routing.NodeId,
@@ -323,18 +318,29 @@ namespace Cocoar.SignalARRR.Server {
                 TargetKind = SignalARRRBackplaneTargetKind.Connections,
                 ConnectionIds = new[] { connectionId },
                 Message = message,
-                RequestId = requestId,
                 ResultType = WireTypeName.From(resultType)
             };
 
+            return await InvokeNodeAsync(envelope, resultType, cancellationToken,
+                $"Timed out waiting for backplane response for connection '{connectionId}'.").ConfigureAwait(false);
+        }
+
+        private async Task<object?> InvokeNodeAsync(SignalARRRBackplaneEnvelope envelope, Type resultType,
+            CancellationToken cancellationToken, string timeoutMessage) {
+            var requestId = Guid.NewGuid();
+            envelope.RequestId = requestId;
+            var pending = new PendingInvoke(resultType);
+            if (!_pendingInvocations.TryAdd(requestId, pending)) {
+                throw new InvalidOperationException("Could not register backplane invoke request.");
+            }
+
             try {
                 await PublishCommandAsync(envelope).ConfigureAwait(false);
-
                 using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
                 timeoutCts.CancelAfter(_invokeTimeout);
                 return await pending.Completion.Task.WaitAsync(timeoutCts.Token).ConfigureAwait(false);
             } catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested) {
-                throw new TimeoutException($"Timed out waiting for backplane response for connection '{connectionId}'.");
+                throw new TimeoutException(timeoutMessage);
             } finally {
                 _pendingInvocations.TryRemove(requestId, out _);
             }
@@ -441,6 +447,57 @@ namespace Cocoar.SignalARRR.Server {
             };
 
             return PublishCommandAsync(envelope);
+        }
+
+        public Task PublishInstanceOnlineAsync(string instanceId) => PublishCommandAsync(new SignalARRRBackplaneEnvelope {
+            OriginNodeId = NodeId,
+            Kind = SignalARRRBackplaneEnvelopeKind.DurableInstanceOnline,
+            InstanceId = instanceId
+        });
+
+        public async Task<bool> DeliverDurableCallAsync(string nodeId, string instanceId, string connectionId, string callId,
+            DurableRequestMessage? request, CancellationToken cancellationToken) {
+            var envelope = new SignalARRRBackplaneEnvelope {
+                OriginNodeId = NodeId,
+                TargetNodeId = nodeId,
+                Kind = SignalARRRBackplaneEnvelopeKind.DurableDelivery,
+                InstanceId = instanceId,
+                ConnectionIds = new[] { connectionId },
+                DurableCallId = callId,
+                DurableRequest = request
+            };
+            return await InvokeNodeAsync(envelope, typeof(bool), cancellationToken,
+                $"Timed out delivering durable call '{callId}' to node '{nodeId}'.").ConfigureAwait(false) is true;
+        }
+
+        public async Task ForwardDurableOutcomeAsync(string nodeId, string instanceId, string connectionId, string callId,
+            DurableOutcome outcome, CancellationToken cancellationToken) {
+            var stopRetryingAt = DateTime.UtcNow + NodeTimeout + _invokeTimeout;
+            while (await IsNodeAliveAsync(nodeId, cancellationToken).ConfigureAwait(false)) {
+                var envelope = new SignalARRRBackplaneEnvelope {
+                    OriginNodeId = NodeId,
+                    TargetNodeId = nodeId,
+                    Kind = SignalARRRBackplaneEnvelopeKind.DurableCompletion,
+                    InstanceId = instanceId,
+                    ConnectionIds = new[] { connectionId },
+                    DurableCallId = callId,
+                    DurableOutcome = outcome
+                };
+
+                try {
+                    await InvokeNodeAsync(envelope, typeof(bool), cancellationToken,
+                        $"Timed out forwarding durable result '{callId}' to node '{nodeId}'.").ConfigureAwait(false);
+                    return;
+                } catch (TimeoutException) {
+                    if (DateTime.UtcNow >= stopRetryingAt && await IsNodeAliveAsync(nodeId, cancellationToken).ConfigureAwait(false)) {
+                        throw;
+                    }
+                    // If the process died, its last heartbeat can still appear live for NodeTimeout.
+                    // Retry while live, and acknowledge only when the owner replied or is gone.
+                }
+            }
+
+            _logger.LogDebug("Acknowledging durable result {CallId} after its owner {NodeId} departed.", callId, nodeId);
         }
 
         // --- ISignalARRRConnectionRegistry ---
@@ -550,10 +607,57 @@ namespace Cocoar.SignalARRR.Server {
                             _clusterSubjects.Dispatch(envelope.ClusterSubject!, envelope.PayloadJson);
                         }
                         break;
+                    case SignalARRRBackplaneEnvelopeKind.DurableInstanceOnline:
+                        if (envelope.InstanceId is { } instanceId) {
+                            _localDispatcher.DurableCalls?.OnRegistered(instanceId);
+                        }
+                        break;
+                    case SignalARRRBackplaneEnvelopeKind.DurableDelivery:
+                    case SignalARRRBackplaneEnvelopeKind.DurableCompletion:
+                        await HandleDurableCommandAsync(envelope).ConfigureAwait(false);
+                        break;
                 }
             } catch (Exception ex) {
                 _logger.LogError(ex, "Unhandled SignalARRR backplane message error.");
             }
+        }
+
+        private async Task HandleDurableCommandAsync(SignalARRRBackplaneEnvelope envelope) {
+            if (envelope.RequestId is not { } requestId || envelope.InstanceId is not { } instanceId ||
+                envelope.DurableCallId is not { } callId || envelope.ConnectionIds.Length != 1) {
+                return;
+            }
+
+            var reply = new SignalARRRBackplaneEnvelope {
+                OriginNodeId = NodeId,
+                TargetNodeId = envelope.OriginNodeId,
+                Kind = SignalARRRBackplaneEnvelopeKind.InvokeResponse,
+                RequestId = requestId
+            };
+            try {
+                if (_localDispatcher.DurableCalls is not { } registry) {
+                    return;
+                }
+
+                var connectionId = envelope.ConnectionIds[0];
+                if (envelope.Kind == SignalARRRBackplaneEnvelopeKind.DurableDelivery) {
+                    using var timeout = new CancellationTokenSource(_invokeTimeout);
+                    var sent = await registry.SendLocalAsync(instanceId, connectionId, callId, envelope.DurableRequest, timeout.Token)
+                        .ConfigureAwait(false);
+                    reply.ResultJson = sent ? "true" : "false";
+                } else if (envelope.DurableOutcome is { } outcome) {
+                    await registry.AcceptForwardedOutcomeAsync(envelope.OriginNodeId, instanceId, connectionId, callId, outcome)
+                        .ConfigureAwait(false);
+                    reply.ResultJson = "true";
+                } else {
+                    return;
+                }
+            } catch (Exception exception) {
+                reply.ErrorMessage = exception.Message;
+                reply.ErrorJson = HARRRException.Wrap(exception).Message;
+            }
+
+            await PublishResponseAsync(envelope.OriginNodeId, reply).ConfigureAwait(false);
         }
 
         private async Task HandleDispatchAsync(SignalARRRBackplaneEnvelope envelope) {
@@ -775,6 +879,7 @@ namespace Cocoar.SignalARRR.Server {
                 await RefreshHeartbeatAsync(cancellationToken).ConfigureAwait(false);
                 await SweepStaleNodesAsync(cancellationToken).ConfigureAwait(false);
                 await RunMaintenanceAsync(cancellationToken).ConfigureAwait(false);
+                _localDispatcher.DurableCalls?.RetryClusterDeliveries();
             } catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) {
                 throw;
             } catch (Exception ex) {
@@ -809,7 +914,14 @@ namespace Cocoar.SignalARRR.Server {
             var wasConsideredDead = _heartbeatEstablished
                 && !await IsNodeAliveAsync(NodeId, cancellationToken).ConfigureAwait(false);
 
+            var durableCalls = _localDispatcher.DurableCalls;
+            if (wasConsideredDead) {
+                durableCalls?.FenceOwnershipLease();
+            }
+
+            var heartbeatStartedAt = TimeProvider.System.GetTimestamp();
             await WriteHeartbeatAsync(cancellationToken).ConfigureAwait(false);
+            durableCalls?.RenewOwnershipLease(heartbeatStartedAt, NodeTimeout);
             _heartbeatEstablished = true;
             _lastSuccessfulHeartbeatUtc = DateTime.UtcNow;
 

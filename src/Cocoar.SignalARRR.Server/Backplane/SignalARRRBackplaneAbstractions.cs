@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Text.Json.Serialization;
 using System.Threading;
 using System.Threading.Tasks;
 using Cocoar.SignalARRR.Common;
@@ -16,10 +17,13 @@ namespace Cocoar.SignalARRR.Server {
 
         /// <summary>
         /// An application event for a cluster subject (<see cref="IClusterSubject{T}"/>).
-        /// Appended last on purpose: kinds go over the wire as numbers, and an older node that
-        /// does not know this one deserializes it, finds no handler, and ignores it.
+        /// Kinds go over the wire as numbers. Append new values so older nodes can ignore kinds
+        /// for which they have no handler.
         /// </summary>
-        ClusterEvent
+        ClusterEvent,
+        DurableInstanceOnline,
+        DurableDelivery,
+        DurableCompletion
     }
 
     internal enum SignalARRRBackplaneTargetKind {
@@ -73,6 +77,15 @@ namespace Cocoar.SignalARRR.Server {
 
         /// <summary>The event, serialized by its subject's own serializer; the backplane never looks inside.</summary>
         public string? PayloadJson { get; set; }
+
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public string? InstanceId { get; set; }
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public string? DurableCallId { get; set; }
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public DurableRequestMessage? DurableRequest { get; set; }
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public DurableOutcome? DurableOutcome { get; set; }
     }
 
     internal sealed class SignalARRRConnectionRegistration {
@@ -193,6 +206,14 @@ namespace Cocoar.SignalARRR.Server {
         /// other node (<see cref="IClusterSubject{T}"/>). The payload is opaque to the backplane.
         /// </summary>
         Task PublishClusterEventAsync(string subject, string payloadJson, CancellationToken cancellationToken = default);
+
+        Task PublishInstanceOnlineAsync(string instanceId);
+
+        Task<bool> DeliverDurableCallAsync(string nodeId, string instanceId, string connectionId, string callId,
+            DurableRequestMessage? request, CancellationToken cancellationToken);
+
+        Task ForwardDurableOutcomeAsync(string nodeId, string instanceId, string connectionId, string callId,
+            DurableOutcome outcome, CancellationToken cancellationToken);
     }
 
     /// <summary>
@@ -265,6 +286,14 @@ namespace Cocoar.SignalARRR.Server {
         public Task PublishClusterEventAsync(string subject, string payloadJson, CancellationToken cancellationToken = default) {
             return Task.CompletedTask;
         }
+
+        public Task PublishInstanceOnlineAsync(string instanceId) => Task.CompletedTask;
+
+        public Task<bool> DeliverDurableCallAsync(string nodeId, string instanceId, string connectionId, string callId,
+            DurableRequestMessage? request, CancellationToken cancellationToken) => Task.FromResult(false);
+
+        public Task ForwardDurableOutcomeAsync(string nodeId, string instanceId, string connectionId, string callId,
+            DurableOutcome outcome, CancellationToken cancellationToken) => Task.CompletedTask;
     }
 
     internal sealed class DisabledSignalARRRConnectionRegistry : ISignalARRRConnectionRegistry {

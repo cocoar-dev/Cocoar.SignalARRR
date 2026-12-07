@@ -10,6 +10,8 @@ using Cocoar.SignalARRR.ProxyGenerator;
 using Cocoar.SignalARRR.Server.ExtensionMethods;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authorization.Policy;
+using Microsoft.AspNetCore.Connections;
+using Microsoft.AspNetCore.Connections.Features;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Http.Extensions;
 using Microsoft.AspNetCore.SignalR;
@@ -32,6 +34,7 @@ namespace Cocoar.SignalARRR.Server {
         internal bool HasInstanceClaim { get; private set; }
 
         internal Type HARRRType { get; }
+        internal bool UsesBinaryProtocol { get; }
         public IPAddress? RemoteIp { get; }
         public ClaimsPrincipal User { get; private set; } = null!;
         public string? UserIdentifier { get; private set; }
@@ -122,6 +125,7 @@ namespace Cocoar.SignalARRR.Server {
             User = hubCallerContext.User ?? new ClaimsPrincipal();
             UserIdentifier = ResolveUserIdentifier(hubCallerContext.UserIdentifier, User);
             HARRRType = hub.GetType();
+            UsesBinaryProtocol = hubCallerContext.Features.Get<ITransferFormatFeature>()?.ActiveFormat == TransferFormat.Binary;
             var instance = httpContext.Request.Query[ClientInstanceHandshake.InstanceParameter];
             if (instance.Count == 1 && instance[0] is { } id && ClientInstanceHandshake.IsValidInstanceId(id)) {
                 InstanceId = id;

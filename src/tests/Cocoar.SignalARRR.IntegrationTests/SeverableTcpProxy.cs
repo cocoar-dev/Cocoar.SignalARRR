@@ -24,8 +24,7 @@ namespace Cocoar.SignalARRR.IntegrationTests {
     internal sealed class SeverableTcpProxy : IAsyncDisposable {
 
         private readonly TcpListener _listener;
-        private readonly string _targetHost;
-        private readonly int _targetPort;
+        private Uri _target;
         private readonly ConcurrentDictionary<Conduit, byte> _live = new();
         private readonly CancellationTokenSource _shutdown = new();
         private readonly Task _acceptLoop;
@@ -39,8 +38,7 @@ namespace Cocoar.SignalARRR.IntegrationTests {
         public ConcurrentQueue<string> Faults { get; } = new();
 
         public SeverableTcpProxy(Uri target) {
-            _targetHost = target.Host;
-            _targetPort = target.Port;
+            _target = target;
 
             _listener = new TcpListener(IPAddress.Loopback, 0);
             _listener.Start();
@@ -49,6 +47,12 @@ namespace Cocoar.SignalARRR.IntegrationTests {
             BaseAddress = new Uri($"http://127.0.0.1:{port}");
 
             _acceptLoop = AcceptLoopAsync();
+        }
+
+        /// <summary>Routes new connections to the new target and severs existing connections.</summary>
+        public int SwitchTarget(Uri target) {
+            Volatile.Write(ref _target, target);
+            return SeverAll();
         }
 
         /// <summary>Resets both ends of every open connection. Returns how many there were.</summary>
@@ -101,7 +105,8 @@ namespace Cocoar.SignalARRR.IntegrationTests {
 
             try {
                 outbound = new TcpClient();
-                await outbound.ConnectAsync(_targetHost, _targetPort, _shutdown.Token).ConfigureAwait(false);
+                var target = Volatile.Read(ref _target);
+                await outbound.ConnectAsync(target.Host, target.Port, _shutdown.Token).ConfigureAwait(false);
 
                 inbound.NoDelay = true;
                 outbound.NoDelay = true;

@@ -2,12 +2,16 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Net.Http;
+using System.Net.Http.Json;
 using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 using Cocoar.SignalARRR.Client;
+using Cocoar.SignalARRR.Common;
 using Cocoar.SignalARRR.Tests.SharedModels;
+using Microsoft.AspNetCore.Http.Connections;
 using Microsoft.AspNetCore.SignalR.Client;
+using Microsoft.Extensions.DependencyInjection;
 using Xunit;
 
 namespace Cocoar.SignalARRR.IntegrationTests {
@@ -256,6 +260,186 @@ namespace Cocoar.SignalARRR.IntegrationTests {
                         options.Headers["X-Test-Instance-User"] = user;
                     }
                 }), options => options.WithClientInstanceId(id));
+        }
+
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public async Task DurableCall_SurvivesTheInstanceMovingToAnotherNode(bool messagePack) {
+            var ct = TestContext.Current.CancellationToken;
+            var instanceId = Guid.NewGuid().ToString("N");
+            var handler = new ClusterDurableHandler();
+            using var http = new HttpClient();
+            await using var proxy = new SeverableTcpProxy(new Uri(_fixture.ServerUrl1));
+            await using var connection = ConnectDurable(proxy.BaseAddress, instanceId, handler, messagePack: messagePack);
+            var reconnected = ListenForDurableReconnect(connection);
+            await connection.StartAsync(ct);
+            Assert.True(await connection.InvokeAsync<bool>("IsDurableInstance", ct));
+            var originalConnectionId = connection.ConnectionId;
+            var call = http.PostAsync($"{_fixture.ServerUrl1}/__test/durable-call?instanceId={instanceId}&value=cluster", null, ct);
+            await handler.Entered.Task.WaitAsync(TimeSpan.FromSeconds(10), ct);
+
+            Assert.True(proxy.SwitchTarget(new Uri(_fixture.ServerUrl2)) > 0);
+            Assert.NotEqual(originalConnectionId, await reconnected.Task.WaitAsync(TimeSpan.FromSeconds(10), ct));
+            Assert.True(await connection.InvokeAsync<bool>("IsDurableInstance", ct));
+            Assert.False(call.IsCompleted);
+
+            handler.Release.TrySetResult(true);
+            using var response = await call.WaitAsync(TimeSpan.FromSeconds(10), ct);
+            response.EnsureSuccessStatusCode();
+            Assert.Equal("cluster", await response.Content.ReadFromJsonAsync<string>(ct));
+            Assert.Equal(1, handler.Calls);
+
+            // The same owner can also start a fresh call while the instance is already remote.
+            using var remote = await http.PostAsync(
+                $"{_fixture.ServerUrl1}/__test/durable-call?instanceId={instanceId}&method=echo&value=remote", null, ct);
+            Assert.True(remote.IsSuccessStatusCode, await remote.Content.ReadAsStringAsync(ct));
+            Assert.Equal("remote", await remote.Content.ReadFromJsonAsync<string>(ct));
+        }
+
+        [Fact]
+        public async Task DurableCall_OutcomeIsAcknowledgedWhenItsOwnerHasDied() {
+            var ct = TestContext.Current.CancellationToken;
+            using var cluster = _fixture.CreateIsolatedFixture(heartbeatInterval: TimeSpan.FromMilliseconds(250),
+                nodeTimeout: TimeSpan.FromSeconds(3), invokeTimeout: TimeSpan.FromSeconds(1));
+            var instanceId = Guid.NewGuid().ToString("N");
+            var handler = new ClusterDurableHandler();
+            var store = new ClusterDurableStore();
+            using var http = new HttpClient();
+            await using var proxy = new SeverableTcpProxy(new Uri(cluster.ServerUrl1));
+            await using var connection = ConnectDurable(proxy.BaseAddress, instanceId, handler, store);
+            var reconnected = ListenForDurableReconnect(connection);
+            await connection.StartAsync(ct);
+            Assert.True(await connection.InvokeAsync<bool>("IsDurableInstance", ct));
+            var call = http.PostAsync($"{cluster.ServerUrl1}/__test/durable-call?instanceId={instanceId}&value=lost", null, ct);
+            await handler.Entered.Task.WaitAsync(TimeSpan.FromSeconds(10), ct);
+
+            Assert.True(proxy.SwitchTarget(new Uri(cluster.ServerUrl2)) > 0);
+            cluster.KillServer1();
+            await Assert.ThrowsAsync<HttpRequestException>(async () => {
+                using var response = await call.WaitAsync(TimeSpan.FromSeconds(10), ct);
+            });
+            await reconnected.Task.WaitAsync(TimeSpan.FromSeconds(10), ct);
+            Assert.True(await connection.InvokeAsync<bool>("IsDurableInstance", ct));
+
+            handler.Release.TrySetResult(true);
+            await store.Acknowledged.Task.WaitAsync(TimeSpan.FromSeconds(10), ct);
+            Assert.Empty(await store.GetCompletedAsync());
+            Assert.Equal(1, handler.Calls);
+        }
+
+        [Fact]
+        public async Task DurableCall_TransientOutcomeFailureRecoversOnTheSameConnection() {
+            var ct = TestContext.Current.CancellationToken;
+            using var cluster = _fixture.CreateIsolatedFixture(heartbeatInterval: TimeSpan.FromMilliseconds(250),
+                nodeTimeout: TimeSpan.FromSeconds(5), invokeTimeout: TimeSpan.FromSeconds(2));
+            var instanceId = Guid.NewGuid().ToString("N");
+            var handler = new ClusterDurableHandler();
+            using var http = new HttpClient();
+            await using var connection = ConnectDurable(new Uri(cluster.ServerUrl2), instanceId, handler,
+                path: "/signalr/reconnecthub?rejectDurableCompletionOnce=1");
+            await connection.StartAsync(ct);
+            Assert.True(await connection.InvokeAsync<bool>("IsDurableInstance", ct));
+            var connectionId = connection.ConnectionId;
+            var call = http.PostAsync($"{cluster.ServerUrl1}/__test/durable-call?instanceId={instanceId}&value=retry", null, ct);
+            await handler.Entered.Task.WaitAsync(TimeSpan.FromSeconds(10), ct);
+            handler.Release.TrySetResult(true);
+
+            using var response = await call.WaitAsync(TimeSpan.FromSeconds(10), ct);
+            Assert.True(response.IsSuccessStatusCode, await response.Content.ReadAsStringAsync(ct));
+            Assert.Equal("retry", await response.Content.ReadFromJsonAsync<string>(ct));
+            Assert.Equal(connectionId, connection.ConnectionId);
+            Assert.Equal(1, handler.Calls);
+        }
+
+        [Fact]
+        public async Task DurableCall_OwnerCannotRetainWaitersAfterLosingItsHeartbeat() {
+            var ct = TestContext.Current.CancellationToken;
+            using var cluster = _fixture.CreateIsolatedFixture(heartbeatInterval: TimeSpan.FromMilliseconds(250),
+                nodeTimeout: TimeSpan.FromSeconds(5), invokeTimeout: TimeSpan.FromSeconds(2));
+            var instanceId = Guid.NewGuid().ToString("N");
+            var handler = new ClusterDurableHandler();
+            var store = new ClusterDurableStore();
+            using var http = new HttpClient();
+            await using var connection = ConnectDurable(new Uri(cluster.ServerUrl2), instanceId, handler, store);
+            await connection.StartAsync(ct);
+            Assert.True(await connection.InvokeAsync<bool>("IsDurableInstance", ct));
+            var call = http.PostAsync($"{cluster.ServerUrl1}/__test/durable-call?instanceId={instanceId}&value=lease", null, ct);
+            await handler.Entered.Task.WaitAsync(TimeSpan.FromSeconds(10), ct);
+
+            // Delete the owner heartbeat without killing its process. Its waiter must still
+            // finish before another node can treat its eventual outcome as orphaned.
+            for (var attempt = 0; attempt < 30 && !call.IsCompleted; attempt++) {
+                await cluster.SuppressHeartbeatOnceAsync(MultiNodeSignalARRRServerFixture.NodeId1);
+                await Task.Delay(50, ct);
+            }
+
+            using var response = await call.WaitAsync(TimeSpan.FromSeconds(5), ct);
+            Assert.Equal(System.Net.HttpStatusCode.UnprocessableEntity, response.StatusCode);
+            Assert.Equal(HARRRErrorCodes.NoClientResponded, (await response.Content.ReadFromJsonAsync<HARRRError>(ct))?.Code);
+            handler.Release.TrySetResult(true);
+            await store.Acknowledged.Task.WaitAsync(TimeSpan.FromSeconds(10), ct);
+            Assert.Equal(1, handler.Calls);
+        }
+
+        private static HARRRConnection ConnectDurable(Uri proxy, string instanceId, ClusterDurableHandler handler,
+            IDurableCallStore? store = null, bool messagePack = false, string path = "/signalr/reconnecthub") {
+            var connection = HARRRConnection.Create(builder => {
+                builder.WithUrl(new Uri(proxy, path), options => options.Transports = HttpTransportType.WebSockets)
+                    .WithAutomaticReconnect();
+                if (messagePack) {
+                    builder.AddMessagePackProtocol();
+                }
+            }, options => {
+                    options.WithClientInstanceId(instanceId);
+                    if (store != null) {
+                        options.WithDurableCallStore(store);
+                    }
+                });
+            connection.RegisterInterface<IDurableTestClient>(handler);
+            return connection;
+        }
+
+        private static TaskCompletionSource<string?> ListenForDurableReconnect(HARRRConnection connection) {
+            var reconnected = new TaskCompletionSource<string?>(TaskCreationOptions.RunContinuationsAsynchronously);
+            connection.Reconnected += id => {
+                reconnected.TrySetResult(id);
+                return Task.CompletedTask;
+            };
+            return reconnected;
+        }
+
+        private sealed class ClusterDurableHandler : IDurableTestClient {
+            public TaskCompletionSource<bool> Entered { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            public TaskCompletionSource<bool> Release { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            private int _calls;
+            public int Calls => Volatile.Read(ref _calls);
+
+            public Task<string> Echo(string value) => Task.FromResult(value);
+
+            public async Task<string> Run(string value, CancellationToken cancellationToken) {
+                Interlocked.Increment(ref _calls);
+                Entered.TrySetResult(true);
+                await Release.Task.WaitAsync(cancellationToken);
+                return value;
+            }
+
+            public Task Finish() => Task.CompletedTask;
+        }
+
+        private sealed class ClusterDurableStore : IDurableCallStore {
+            private readonly InMemoryDurableCallStore _inner = new();
+            public TaskCompletionSource<bool> Acknowledged { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+            public ValueTask<DurableCallState?> GetAsync(string callId) => _inner.GetAsync(callId);
+            public ValueTask MarkRunningAsync(string callId) => _inner.MarkRunningAsync(callId);
+            public ValueTask MarkCompletedAsync(string callId, DurableOutcome outcome) => _inner.MarkCompletedAsync(callId, outcome);
+            public ValueTask<IReadOnlyList<(string CallId, DurableOutcome Outcome)>> GetCompletedAsync() => _inner.GetCompletedAsync();
+
+            public async ValueTask RemoveAsync(string callId) {
+                await _inner.RemoveAsync(callId);
+                Acknowledged.TrySetResult(true);
+            }
         }
 
         private static async Task<JsonElement> GetClusterEvents(string serverUrl, string prefix, CancellationToken cancellationToken) {
