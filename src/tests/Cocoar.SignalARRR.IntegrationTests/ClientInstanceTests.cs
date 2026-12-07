@@ -63,6 +63,16 @@ namespace Cocoar.SignalARRR.IntegrationTests {
             Assert.Equal(owner.ConnectionId, Assert.Single(await clients.FindInstanceAsync<AuthTestHub>(instanceId, ct)).ConnectionId);
             await owner.StopAsync(ct);
 
+            // StopAsync closes the client transport before the server necessarily unregisters it.
+            var online = await clients.FindInstanceAsync<AuthTestHub>(instanceId, ct);
+            for (var attempt = 0; online.Count > 0 && attempt < 100; attempt++) {
+                await Task.Delay(TimeSpan.FromMilliseconds(50), ct);
+                online = await clients.FindInstanceAsync<AuthTestHub>(instanceId, ct);
+            }
+            if (online.Count > 0) {
+                Assert.Fail($"Instance '{instanceId}' is still online on connection '{online[0].ConnectionId}' after StopAsync.");
+            }
+
             await using var other = ConnectAs("other", instanceId);
             await other.StartAsync(ct);
             await other.InvokeAsync<string>("GetName", ct);
