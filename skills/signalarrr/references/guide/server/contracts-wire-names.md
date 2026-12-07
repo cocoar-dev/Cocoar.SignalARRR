@@ -65,6 +65,13 @@ it did before.
   one with the same *wire* name — which, with renames in play, need not be the one it shares a C#
   name with.
 
+## Durable calls
+
+`[Durable]` makes a `Task` or `Task<T>` server-to-client contract method eligible for durable
+delivery through `ClientManager.GetInstance(id)`. The client still registers the handler under
+the same wire name. `CompleteDurableCall` is a reserved SignalR hub method name.
+See [Durable calls](./durable-calls) for the call and reconnect behavior.
+
 ## Versioning
 
 There is no version mechanic, deliberately. A wire name is a name; if you want versions, put them in

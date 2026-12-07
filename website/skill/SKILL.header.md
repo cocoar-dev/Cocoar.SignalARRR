@@ -50,9 +50,10 @@ bottom says which page answers what.
 - **`WithHub<T>()` returns an `IClientQuery`, not a sequence.** Filter with `WithGroup`, `WithUser`
   and `WithAttribute`, which span the cluster; `WithLocalFilter(predicate)` and `LocalClients()`
   are node-local by name.
-- **Server-to-client calls use SignalR client results natively.** Register handlers with
-  `RegisterInterface` (.NET), `onServerMethod` (TypeScript, Swift, Kotlin) or the interface
-  handler before connecting; `On()` on the raw `HubConnection` is not the contract path.
+- **Server-to-client handlers use contract wire names.** Register them with `RegisterInterface`
+  (.NET), `onServerMethod` (TypeScript, Swift, Kotlin), or the interface handler. Ordinary calls
+  use SignalR client results. Mark a contract method `[Durable]` and call it through
+  `ClientManager.GetInstance(id)` to keep waiting across a disconnect.
 - **Every .NET contract needs `[SignalARRRContract]`**, on .NET Framework too: proxies and the
   dispatchers that receive server calls are source-generated, and there is no runtime fallback.
   Server-to-client contracts cannot have generic methods.

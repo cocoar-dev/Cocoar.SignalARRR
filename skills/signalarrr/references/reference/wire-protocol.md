@@ -26,6 +26,22 @@ SignalARRR communicates over standard SignalR using a fixed set of hub methods. 
 | `ChallengeAuthentication` | Request fresh auth token | `ServerRequestMessage` |
 | `CancelTokenFromServer` | Cancel a client operation | `ServerRequestMessage` (with `CancellationGuid`) |
 
+### Durable server-to-client calls
+
+The hub URL carries `signalarrr-instance=<id>` and `signalarrr-features=durable-1` for a capable
+client. The server uses these messages for a method marked `[Durable]` and called by instance.
+
+| Direction | Hub method | Arguments |
+| --- | --- | --- |
+| Server → Client | `InvokeDurableRequest` | One object with `CallId`, `Method`, `Arguments`, and `Deadline` in Unix milliseconds |
+| Client → Server | `CompleteDurableCall` | `CallId` and an object containing exactly one of `ResultJson` (JSON text, including `"null"`) or `Error` (`HARRRError`) |
+| Server → Client | `CancelDurableCall` | `CallId` |
+
+`CallId` has the form `<nodeId>:<guid>`. `Method` uses the ordinary contract wire name.
+A cancellation argument carries the `cancellationToken` reference marker and an all-zero
+`Id`; the receiver binds it to the durable call. The return from `CompleteDurableCall` is the
+acknowledgement. See [Durable calls](../guide/server/durable-calls.md) for retry and storage behavior.
+
 ## Message types
 
 ### ClientRequestMessage

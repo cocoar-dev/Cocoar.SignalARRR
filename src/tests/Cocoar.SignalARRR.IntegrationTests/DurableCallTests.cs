@@ -172,6 +172,38 @@ namespace Cocoar.SignalARRR.IntegrationTests {
             Assert.Equal(1, handler.Calls);
         }
 
+        [Fact]
+        public async Task ReusingTheStoreAfterDisposalDoesNotRepeatAnInterruptedHandler() {
+            var ct = TestContext.Current.CancellationToken;
+            using var http = new HttpClient();
+            var instanceId = Guid.NewGuid().ToString("N");
+            var url = new Uri($"{fixture.ServerUrl}/signalr/reconnecthub");
+            var store = new RecordingStore();
+            var original = new Handler();
+            var replacementHandler = new Handler();
+            Task<HttpResponseMessage> call;
+            await using (var connection = Connect(url, instanceId, original, store)) {
+                await connection.StartAsync(ct);
+                Assert.True(await connection.InvokeAsync<bool>("IsDurableInstance", ct));
+                call = CallAsync(http, instanceId, ct, "&cancelAfterMs=2500");
+                await original.Entered.Task.WaitAsync(TestDeadline, ct);
+            }
+
+            await original.ObservedCancellation.Task.WaitAsync(TestDeadline, ct);
+            await Task.WhenAny(store.Acknowledged.Task, Task.Delay(150, ct));
+            Assert.False(store.Acknowledged.Task.IsCompleted);
+            Assert.NotNull(await store.GetAsync(original.CallId!));
+
+            await using var replacement = Connect(url, instanceId, replacementHandler, store);
+            await replacement.StartAsync(ct);
+            Assert.True(await replacement.InvokeAsync<bool>("IsDurableInstance", ct));
+            using var response = await call.WaitAsync(TestDeadline, ct);
+            Assert.Equal(HttpStatusCode.UnprocessableEntity, response.StatusCode);
+            Assert.Equal(HARRRErrorCodes.Cancelled, (await response.Content.ReadFromJsonAsync<HARRRError>(ct))?.Code);
+            Assert.Equal(1, original.Calls);
+            Assert.Equal(0, replacementHandler.Calls);
+        }
+
         private async Task WaitForOfflineAsync(HttpClient client, string instanceId, CancellationToken ct) {
             for (var attempt = 0; attempt < 50; attempt++) {
                 var connections = await client.GetFromJsonAsync<Server.SignalARRRConnectionSnapshot[]>(
