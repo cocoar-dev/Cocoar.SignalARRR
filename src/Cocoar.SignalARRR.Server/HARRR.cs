@@ -122,7 +122,7 @@ namespace Cocoar.SignalARRR.Server {
                 }
                 await connectionRegistry.RegisterConnectionAsync(client).ConfigureAwait(false);
                 if (client.HasInstanceClaim) {
-                    ServiceProvider.GetRequiredService<DurableCallRegistry>().OnRegistered(client.InstanceId!);
+                    ServiceProvider.GetRequiredService<DurableCallRegistry>().OnLocalRegistration(client.InstanceId!);
                 }
                 registryStopwatch.Stop();
                 SignalARRRServerTelemetry.RecordConnectionPhase(
@@ -435,7 +435,7 @@ namespace Cocoar.SignalARRR.Server {
 
         /// <summary>Acknowledges the outcome of an invocation made to this client instance.</summary>
         public Task CompleteDurableCall(string callId, Cocoar.SignalARRR.Common.DurableOutcome outcome) =>
-            ServiceProvider.GetRequiredService<DurableCallRegistry>().CompleteAsync(ClientContext, callId, outcome);
+            ServiceProvider.GetRequiredService<DurableCallRegistry>().CompleteAsync(ClientContext, callId, outcome, Context.ConnectionAborted);
 
         /// <summary>
         /// Called by clients to request an upload URL for sending a Stream to the server.

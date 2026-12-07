@@ -33,7 +33,8 @@ public class BackplaneStopTests {
             TimeSpan.FromSeconds(5),
             TimeSpan.FromMilliseconds(10),
             TimeSpan.FromSeconds(30),
-            null!,
+            new LocalSignalARRRBackplaneDispatcher(new ServiceCollection().BuildServiceProvider(),
+                new InMemoryHARRRClientManager(), NullLogger<LocalSignalARRRBackplaneDispatcher>.Instance),
             new ClusterSubjectRegistry(NullLogger<ClusterSubjectRegistry>.Instance),
             NullLogger.Instance) {
         }

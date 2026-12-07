@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
+using Cocoar.SignalARRR.Common;
 using Cocoar.SignalARRR.Server;
 using Microsoft.Extensions.Diagnostics.HealthChecks;
 using Xunit;
@@ -155,6 +156,14 @@ public class OperatorVisibilityTests {
 
         public Task<IReadOnlyList<string>> GetActiveNodesAsync(CancellationToken cancellationToken = default) =>
             Task.FromResult(Nodes);
+
+        public Task PublishInstanceOnlineAsync(string instanceId) => Task.CompletedTask;
+
+        public Task<bool> DeliverDurableCallAsync(string nodeId, string instanceId, string connectionId, string callId,
+            DurableRequestMessage? request, CancellationToken cancellationToken) => Task.FromResult(false);
+
+        public Task ForwardDurableOutcomeAsync(string nodeId, string instanceId, string connectionId, string callId,
+            DurableOutcome outcome, CancellationToken cancellationToken) => Task.CompletedTask;
 
         public Task PublishClusterEventAsync(string subject, string payloadJson, CancellationToken cancellationToken = default) =>
             Task.CompletedTask;
