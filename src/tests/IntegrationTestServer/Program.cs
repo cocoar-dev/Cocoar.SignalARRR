@@ -596,13 +596,12 @@ app.MapPost("/__test/invoke-user-all-getbyid", async (HttpContext context) => {
     return Results.Ok(items);
 });
 
-app.MapPost("/__test/invoke-attribute-all-getbyid", async (HttpContext context) => {
+app.MapSignalARRRTest("/__test/invoke-attribute-all-getbyid", async (context, clientManager) => {
     var tag = context.Request.Query["tag"].ToString();
     var id = context.Request.Query["id"].ToString();
     if (string.IsNullOrWhiteSpace(tag))
         return Results.BadRequest("Missing tag");
 
-    var clientManager = context.RequestServices.GetRequiredService<Cocoar.SignalARRR.Server.ClientManager>();
     var results = await clientManager.WithHub<TestHub>()
         .WithAttribute("role", tag)
         .InvokeAllAsync<TestShared.ITestClientMethods, string>(c => c.GetById(id));

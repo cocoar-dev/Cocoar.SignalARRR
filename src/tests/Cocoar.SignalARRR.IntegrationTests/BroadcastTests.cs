@@ -12,6 +12,7 @@ namespace Cocoar.SignalARRR.IntegrationTests {
     [Collection("Simple")]
     public class BroadcastTests : IAsyncLifetime {
         private readonly SignalARRRServerInstanceFixture _fixture;
+        private readonly string _testTag = Guid.NewGuid().ToString("N");
         private readonly HARRRConnection _connection1;
         private readonly HARRRConnection _connection2;
         private int _nixCallCount1;
@@ -23,11 +24,11 @@ namespace Cocoar.SignalARRR.IntegrationTests {
             _fixture = fixture;
 
             _connection1 = HARRRConnection.Create(builder => {
-                builder.WithUrl($"{fixture.ServerUrl}/signalr/testhub");
+                builder.WithUrl($"{fixture.ServerUrl}/signalr/testhub?%40role={_testTag}");
             });
 
             _connection2 = HARRRConnection.Create(builder => {
-                builder.WithUrl($"{fixture.ServerUrl}/signalr/testhub");
+                builder.WithUrl($"{fixture.ServerUrl}/signalr/testhub?%40role={_testTag}");
             });
         }
 
@@ -125,15 +126,23 @@ namespace Cocoar.SignalARRR.IntegrationTests {
             var ct = TestContext.Current.CancellationToken;
             using var http = new HttpClient();
 
-            // InvokeAllAsync — calls GetById("test") on each client, collects results
-            var response = await http.PostAsync($"{_fixture.ServerUrl}/__test/invoke-all-getbyid?id=test", null, ct);
-            response.EnsureSuccessStatusCode();
+            // Keep a client without the handler connected. Only this test's tagged clients should be invoked.
+            await using var unrelated = HARRRConnection.Create(builder => builder.WithUrl($"{_fixture.ServerUrl}/signalr/testhub"));
+            await unrelated.StartAsync(ct);
+            await TestHelper.WaitForClientRegistration(_fixture.ServerUrl, unrelated, ct);
 
+            using var response = await http.PostAsync($"{_fixture.ServerUrl}/__test/invoke-attribute-all-getbyid?tag={_testTag}&id=test", null, ct);
             var body = await response.Content.ReadAsStringAsync(ct);
+            Assert.True(response.IsSuccessStatusCode, $"HTTP {(int)response.StatusCode}: {body}");
             var results = JsonSerializer.Deserialize<JsonElement>(body);
 
-            // Should have results from both clients
-            Assert.Equal(2, results.GetArrayLength());
+            var expectedIds = new HashSet<string?> { _connection1.ConnectionId, _connection2.ConnectionId };
+            var actualIds = new List<string?>();
+            foreach (var item in results.EnumerateArray()) {
+                actualIds.Add(item.GetProperty("clientId").GetString());
+            }
+            Assert.Equal(2, actualIds.Count);
+            Assert.True(expectedIds.SetEquals(actualIds), body);
 
             // Each result should contain "result-test" (from GetById implementation)
             foreach (var item in results.EnumerateArray()) {
