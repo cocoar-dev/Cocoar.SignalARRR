@@ -10,6 +10,7 @@ public enum MethodNames {
     public static let invokeMessageResultOnServer = "InvokeMessageResult"
     public static let sendMessageToServer = "SendMessage"
     public static let streamMessageFromServer = "StreamMessage"
+    public static let completeDurableCall = "CompleteDurableCall"
 
     // MARK: - Server → Client
 
@@ -17,6 +18,8 @@ public enum MethodNames {
     public static let challengeAuthentication = "ChallengeAuthentication"
     public static let invokeServerMessage = "InvokeServerMessage"
     public static let cancelTokenFromServer = "CancelTokenFromServer"
+    public static let invokeDurableRequest = "InvokeDurableRequest"
+    public static let cancelDurableCall = "CancelDurableCall"
 
     // MARK: - Streaming
 

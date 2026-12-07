@@ -26,14 +26,29 @@ public struct HARRRConnectionOptions: Sendable {
     /// challenges, and authorises file-transfer requests. Called per use.
     public var messageCredential: HARRRCredential?
 
+    /// Identifies this client to the server across reconnects, so a durable server-to-client call
+    /// reaches it again. Without one, each `HARRRConnection` uses a GUID of its own; set a fixed one
+    /// to be found again after an application restart. Nonblank, no NUL, at most 256 UTF-8 bytes.
+    /// Only available through `HARRRConnection.create(url:)`; for a `SignalRWebSocketClient` that
+    /// is already built, put it in its URL with `ClientInstanceHandshake.addToURL`.
+    public var clientInstanceId: String?
+
+    /// Where durable calls are tracked until the server acknowledges their outcome. Defaults to an
+    /// ``InMemoryDurableCallStore`` per connection.
+    public var durableCallStore: DurableCallStore?
+
     public init(
         credential: HARRRCredential? = nil,
         connectionCredential: HARRRCredential? = nil,
-        messageCredential: HARRRCredential? = nil
+        messageCredential: HARRRCredential? = nil,
+        clientInstanceId: String? = nil,
+        durableCallStore: DurableCallStore? = nil
     ) {
         self.credential = credential
         self.connectionCredential = connectionCredential
         self.messageCredential = messageCredential
+        self.clientInstanceId = clientInstanceId
+        self.durableCallStore = durableCallStore
     }
 
     var usesCredentials: Bool {
