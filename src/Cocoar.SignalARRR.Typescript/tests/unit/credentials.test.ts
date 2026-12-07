@@ -13,6 +13,7 @@ function stubConnection() {
   const frames: { target: string; args: unknown[] }[] = [];
   const stub = {
     on() {},
+    onreconnected() {},
     async invoke(target: string, ...args: unknown[]) {
       frames.push({ target, args });
       return 'result';

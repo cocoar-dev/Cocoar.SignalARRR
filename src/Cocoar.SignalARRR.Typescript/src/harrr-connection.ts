@@ -3,7 +3,7 @@ import { ClientRequestMessage } from './models/client-request-message.js';
 import { ServerRequestMessage } from './models/server-request-message.js';
 import { asCancellationTokenReference } from './models/cancellation-token-reference.js';
 import { isStreamReference, resolveStreamReference, transferAuthHeaders } from './models/stream-reference.js';
-import { parseHARRRError, normalizeErrorCode, type HARRRInvocationError } from './models/harrr-error.js';
+import { parseHARRRError, normalizeErrorCode, HARRRErrorCodes, type HARRRInvocationError } from './models/harrr-error.js';
 import {
   HARRRConnectionOptions,
   credentialFactory,
@@ -11,6 +11,18 @@ import {
   resolveMessageCredential,
 } from './harrr-connection-options.js';
 import { CancellationManager } from './cancellation-manager.js';
+import {
+  newClientInstanceId,
+  readClientInstanceId,
+  validateClientInstanceId,
+  withClientInstanceQuery,
+} from './durable/client-instance.js';
+import { DurableCallManager, type DurableRequestMessage } from './durable/durable-call-manager.js';
+import { InMemoryDurableCallStore } from './durable/durable-call-store.js';
+import { enterDurableCallContext, type DurableCallContext } from './durable/durable-call-context.js';
+
+/** Connections whose URL SignalARRR built, and may therefore keep carrying the client instance id. */
+const connectionsWithOwnUrl = new WeakSet<signalR.HubConnection>();
 
 export class HARRRConnection {
   private _hubConnection: signalR.HubConnection;
@@ -23,13 +35,29 @@ export class HARRRConnection {
   private _serverRequestHandlers = new Map<string, (...args: unknown[]) => unknown>();
   private _serverStreamHandlers = new Map<string, (...args: unknown[]) => AsyncIterable<unknown>>();
   private _cancellationManager = new CancellationManager();
+  private readonly _clientInstanceId: string | undefined;
+  private readonly _durable: DurableCallManager;
+  private _closed = false;
 
   public get baseUrl(): string {
     return this._hubConnection.baseUrl;
   }
 
+  /** On a connection SignalARRR built, a new URL keeps carrying the client instance id. */
   public set baseUrl(value: string) {
-    this._hubConnection.baseUrl = value;
+    this._hubConnection.baseUrl =
+      this._clientInstanceId !== undefined && connectionsWithOwnUrl.has(this._hubConnection)
+        ? withClientInstanceQuery(value, this._clientInstanceId)
+        : value;
+  }
+
+  /**
+   * The id by which the server finds this client again for durable calls, or `undefined` when the
+   * hub URL does not carry one — a `HubConnection` built without `withClientInstanceQuery`, which
+   * the server then serves connection-bound, as before.
+   */
+  public get clientInstanceId(): string | undefined {
+    return this._clientInstanceId;
   }
 
   public get connectionId(): string | null {
@@ -68,6 +96,7 @@ export class HARRRConnection {
       );
     }
     this._hubConnection = hubConnection;
+    this._clientInstanceId = resolveClientInstanceId(hubConnection.baseUrl ?? '', options?.clientInstanceId);
 
     const messageCredential = resolveMessageCredential(options);
     if (messageCredential !== undefined) {
@@ -116,21 +145,54 @@ export class HARRRConnection {
         this._cancellationManager.cancel(req.CancellationGuid);
       }
     });
+
+    // Durable calls are sent, not invoked: they outlive the connection, so their result goes back
+    // through CompleteDurableCall instead of SignalR's connection-bound client result.
+    this._durable = new DurableCallManager(options?.durableCallStore ?? new InMemoryDurableCallStore(), {
+      run: (request, context) => this._runDurable(request, context),
+      complete: (callId, outcome) => this._hubConnection.invoke('CompleteDurableCall', callId, outcome),
+    });
+    this._hubConnection.on('InvokeDurableRequest', (req: unknown) => {
+      this._durable.onRequest(req).catch(err => console.error('[SignalARRR] Durable call failed:', err));
+    });
+    this._hubConnection.on('CancelDurableCall', (callId: unknown) => this._durable.onCancel(callId));
+    this._hubConnection.onreconnected(() => {
+      void this._durable.reconcile();
+    });
+  }
+
+  /** Runs a durable call's handler: the same handler, by the same wire name, as an ordinary call. */
+  private async _runDurable(request: DurableRequestMessage, context: DurableCallContext): Promise<unknown> {
+    const handler = this._serverRequestHandlers.get(request.Method);
+    if (!handler) {
+      throw Object.assign(new Error(`No handler is registered for '${request.Method}'.`), {
+        code: HARRRErrorCodes.MethodNotFound,
+      });
+    }
+    // Its cancellation tokens follow the durable call, not a connection.
+    const args = await this._prepareArgs(request.Arguments, context.signal);
+    return await enterDurableCallContext(context, () => handler(...args));
   }
 
   private async _dispatchServerMethod(req: ServerRequestMessage): Promise<unknown> {
     const handler = this._serverRequestHandlers.get(req.Method);
     if (!handler) return undefined;
 
-    const args = await this._prepareArgs(req);
+    const args = await this._prepareArgs(req.Arguments);
     return await handler(...args);
   }
 
-  private async _prepareArgs(req: ServerRequestMessage): Promise<unknown[]> {
+  /**
+   * Resolves references among the arguments. `durableSignal` is the signal of a durable call: its
+   * token slots carry no id of their own and are all cancelled with the call.
+   */
+  private async _prepareArgs(rawArgs: unknown[] | undefined, durableSignal?: AbortSignal): Promise<unknown[]> {
     const args: unknown[] = [];
-    for (const arg of req.Arguments ?? []) {
+    for (const arg of rawArgs ?? []) {
       const cancellationRef = asCancellationTokenReference(arg);
-      if (cancellationRef) {
+      if (cancellationRef && durableSignal) {
+        args.push(durableSignal);
+      } else if (cancellationRef) {
         // Keyed on the reference's own id, not on the request's CancellationGuid. Those are two
         // different things: the guid cancels the call, the reference cancels this one parameter.
         // Registering under the guid meant a cancellation aimed at a parameter never found its
@@ -148,7 +210,7 @@ export class HARRRConnection {
   }
 
   private async _streamBackToServer(req: ServerRequestMessage, streamId: string): Promise<void> {
-    const args = await this._prepareArgs(req);
+    const args = await this._prepareArgs(req.Arguments);
 
     try {
       // Try stream handler first
@@ -244,9 +306,14 @@ export class HARRRConnection {
    * Connects. A connection the server rejects at negotiate — 401 or 403 for a missing or invalid
    * connection credential — rejects with SignalR's error, given a `statusCode` with the HTTP status:
    * SignalR wraps the `HttpError` that had one into an error that only mentions it in the message.
+   *
+   * Once connected, durable-call outcomes the server has not acknowledged are reported again.
    */
   public start(): Promise<void> {
-    return this._hubConnection.start().catch((error: unknown) => {
+    if (this._closed) return Promise.reject(new Error('The HARRRConnection has been closed.'));
+    return this._hubConnection.start().then(() => {
+      void this._durable.reconcile();
+    }, (error: unknown) => {
       if (error instanceof Error && !('statusCode' in error)) {
         const status = /Status code '(\d+)'/.exec(error.message);
         if (status) {
@@ -257,7 +324,15 @@ export class HARRRConnection {
     });
   }
 
+  /** Stops the transport. Durable handlers and outcomes survive starting it again. */
   public stop(): Promise<void> {
+    return this._hubConnection.stop();
+  }
+
+  /** Ends the wrapper and aborts its running durable handlers. */
+  public close(): Promise<void> {
+    this._closed = true;
+    this._durable.close();
     return this._hubConnection.stop();
   }
 
@@ -364,6 +439,12 @@ export class HARRRConnection {
     configure?: (builder: signalR.HubConnectionBuilder) => void,
   ): HARRRConnection {
     if (typeof hubConnection === 'string') {
+      const urlInstanceId = readClientInstanceId(hubConnection);
+      if (options?.clientInstanceId !== undefined && urlInstanceId !== undefined && urlInstanceId !== options.clientInstanceId) {
+        throw clientInstanceConflict();
+      }
+      const clientInstanceId = options?.clientInstanceId ?? urlInstanceId ?? newClientInstanceId();
+      const hubUrl = withClientInstanceQuery(hubConnection, clientInstanceId);
       const messageCredential = resolveMessageCredential(options);
       const connectionCredential = resolveConnectionCredential(options);
       const httpOptions: signalR.IHttpConnectionOptions = { ...options?.httpConnectionOptions };
@@ -375,10 +456,16 @@ export class HARRRConnection {
         }
         httpOptions.accessTokenFactory = credentialFactory(connectionCredential);
       }
-      const builder = new signalR.HubConnectionBuilder().withUrl(hubConnection, httpOptions);
+      const builder = new signalR.HubConnectionBuilder().withUrl(hubUrl, httpOptions);
       configure?.(builder);
+      const built = builder.build();
+      connectionsWithOwnUrl.add(built);
       // The connection credential is consumed here; the connection itself only takes the message one.
-      return new HARRRConnection(builder.build(), { messageCredential });
+      return new HARRRConnection(built, {
+        messageCredential,
+        clientInstanceId,
+        durableCallStore: options?.durableCallStore,
+      });
     }
     if (hubConnection instanceof Function) {
       const builder = new signalR.HubConnectionBuilder();
@@ -436,6 +523,30 @@ class DeferredStreamResult<T> implements signalR.IStreamResult<T> {
       },
     };
   }
+}
+
+/**
+ * The client instance id of a connection: the one its URL carries. One given in the options has to
+ * be that same one — a built `HubConnection` cannot have its URL changed.
+ */
+function resolveClientInstanceId(url: string, fromOptions: string | undefined): string | undefined {
+  const fromUrl = readClientInstanceId(url);
+  if (fromOptions !== undefined) {
+    validateClientInstanceId(fromOptions);
+    if (fromUrl === undefined) {
+      throw new Error(
+        'A client instance id cannot be applied to a HubConnection that is already built — SignalR fixed its URL when it was built. ' +
+          'Use HARRRConnection.create(url, options) instead, or build the URL with withClientInstanceQuery(url, id).',
+      );
+    }
+    if (fromUrl !== fromOptions) throw clientInstanceConflict();
+  }
+  if (fromUrl !== undefined) validateClientInstanceId(fromUrl);
+  return fromUrl;
+}
+
+function clientInstanceConflict(): Error {
+  return new Error('The hub URL carries a different signalarrr-instance than options.clientInstanceId. Set only one of them.');
 }
 
 /** Runtime check for Node.js Buffer without importing @types/node */

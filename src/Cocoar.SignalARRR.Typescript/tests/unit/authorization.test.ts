@@ -29,6 +29,7 @@ function createStub(authorization?: unknown) {
     on(name: string, handler: (...args: any[]) => any) {
       handlers.set(name, handler);
     },
+    onreconnected() {},
     async invoke(target: string, ...args: unknown[]) {
       frames.push({ target, args });
       return target === 'RequestUploadSlot' ? 'https://host/hub/upload/slot-1' : 'result';
@@ -166,6 +167,7 @@ describe("the credential is SignalARRR's own, not the transport's", () => {
     const stub = {
       connection: { _options: { accessTokenFactory: () => 'transport-only' } },
       on: () => undefined,
+      onreconnected: () => undefined,
       invoke: async () => 'result',
       send: async () => undefined,
       stream: () => ({ subscribe: () => ({ dispose: () => undefined }) }),

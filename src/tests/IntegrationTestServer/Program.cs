@@ -615,6 +615,16 @@ app.MapPost("/__test/invoke-attribute-all-getbyid", async (HttpContext context) 
     return Results.Ok(items);
 });
 
+app.MapPost("/__test/drop-instance/{instanceId}", async (string instanceId, ClientManager clients, HttpContext context) => {
+    var connections = await clients.FindInstanceAsync<ReconnectHub>(instanceId, context.RequestAborted);
+    if (connections.Count != 1 || clients.GetClientById(connections[0].ConnectionId) is not { } client) {
+        return Results.NotFound();
+    }
+
+    client.Abort();
+    return Results.NoContent();
+});
+
 app.MapGet("/__test/client-instance", async (string instanceId, HttpContext context) => {
     var clients = context.RequestServices.GetRequiredService<Cocoar.SignalARRR.Server.ClientManager>();
     return Results.Ok(await clients.FindInstanceAsync<ReconnectHub>(instanceId, context.RequestAborted));
