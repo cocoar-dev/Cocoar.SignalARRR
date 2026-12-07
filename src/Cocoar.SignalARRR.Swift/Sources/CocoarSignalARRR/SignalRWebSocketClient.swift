@@ -349,9 +349,11 @@ public final class SignalRWebSocketClient: @unchecked Sendable {
             throw SignalRError.negotiationFailed("Invalid URL: \(url)")
         }
         components.path += "/negotiate"
-        var queryItems = components.queryItems ?? []
+        // Percent-encoded items keep the hub URL's own encoding: decoding and re-encoding it
+        // through `queryItems` turns an encoded "+" into one the server reads as a space.
+        var queryItems = components.percentEncodedQueryItems ?? []
         queryItems.append(URLQueryItem(name: "negotiateVersion", value: "1"))
-        components.queryItems = queryItems
+        components.percentEncodedQueryItems = queryItems
         guard let negotiateUrl = components.url else {
             throw SignalRError.negotiationFailed("Invalid URL: \(url)")
         }

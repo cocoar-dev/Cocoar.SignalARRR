@@ -288,12 +288,13 @@ enum TransportFactory {
             if components.scheme == "http" { components.scheme = "ws" }
             else if components.scheme == "https" { components.scheme = "wss" }
         }
-        var queryItems = components.queryItems ?? []
-        queryItems.append(URLQueryItem(name: "id", value: connectionToken))
+        // Percent-encoded items keep the hub URL's own encoding (see `negotiate`).
+        var queryItems = components.percentEncodedQueryItems ?? []
+        queryItems.append(.percentEncoded(name: "id", value: connectionToken))
         if let accessToken, !accessToken.isEmpty {
-            queryItems.append(URLQueryItem(name: "access_token", value: accessToken))
+            queryItems.append(.percentEncoded(name: "access_token", value: accessToken))
         }
-        components.queryItems = queryItems
+        components.percentEncodedQueryItems = queryItems
         return components.url
     }
 }

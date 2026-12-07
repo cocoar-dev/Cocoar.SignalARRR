@@ -13,6 +13,11 @@ public final class HARRRConnection: @unchecked Sendable {
     private let options: HARRRConnectionOptions
     /// Set when the connection was configured in a way that cannot work; `start()` throws it.
     private let configurationError: HARRRConfigurationError?
+    private var durableCalls: DurableCallReceiver!
+
+    /// The identifier this connection reports in the handshake, the same across reconnects. `nil`
+    /// for a connection wrapping a `SignalRWebSocketClient`, whose URL is the caller's.
+    public let clientInstanceId: String?
 
     // MARK: - Feature 1: Connection State
 
@@ -45,6 +50,7 @@ public final class HARRRConnection: @unchecked Sendable {
         accessTokenFactory: @escaping @Sendable () async -> String,
         options: HARRRConnectionOptions,
         configurationError: HARRRConfigurationError? = nil,
+        clientInstanceId: String? = nil,
         serverTimeout: TimeInterval,
         keepAliveInterval: TimeInterval,
         handshakeTimeout: TimeInterval
@@ -53,6 +59,7 @@ public final class HARRRConnection: @unchecked Sendable {
         self.accessTokenFactory = accessTokenFactory
         self.options = options
         self.configurationError = configurationError
+        self.clientInstanceId = clientInstanceId
         self.serverTimeoutInterval = serverTimeout
         self.keepAliveIntervalValue = keepAliveInterval
         self.handshakeTimeoutValue = handshakeTimeout
@@ -120,6 +127,70 @@ public final class HARRRConnection: @unchecked Sendable {
             }
             return nil
         }
+
+        registerDurableHandlers()
+    }
+
+    // MARK: - Durable Calls
+
+    /// Durable server-to-client calls arrive as `InvokeDurableRequest`, not as a client result, so
+    /// they outlive the connection: the outcome is kept in the store and reported with
+    /// `CompleteDurableCall` until the server acknowledges it.
+    private func registerDurableHandlers() {
+        let client = self.client
+        let cancellationManager = self.cancellationManager
+        durableCalls = DurableCallReceiver(
+            store: options.durableCallStore ?? InMemoryDurableCallStore(),
+            invoke: { [weak self] request, tokenId in
+                guard let self else { throw CancellationError() }
+                return try await self.invokeDurable(request, tokenId: tokenId)
+            },
+            report: { callId, outcome in
+                let _: AnyCodable = try await client.invoke(
+                    method: MethodNames.completeDurableCall, arguments: [callId, outcome.wireValue])
+            },
+            beginToken: { await cancellationManager.beginDurable(id: $0) },
+            cancelToken: { await cancellationManager.cancelDurable(id: $0) },
+            endToken: { await cancellationManager.endDurable(id: $0) },
+            logFailure: { [logger = client.logger] in logger.warning($0) }
+        )
+
+        client.on(MethodNames.invokeDurableRequest) { [weak self] args in
+            guard let self else { return nil }
+            self.durableCalls.receive(try DurableRequestMessage.decode(from: args))
+            return nil
+        }
+        client.on(MethodNames.cancelDurableCall) { [weak self] args in
+            guard let self, let callId = args.first as? String else { return nil }
+            self.durableCalls.cancel(callId)
+            return nil
+        }
+        client.onReconnected { [weak self] in
+            guard let durableCalls = self?.durableCalls else { return }
+            // Not awaited: a reconnected callback holds up the ones after it.
+            Task { await durableCalls.reconcile() }
+        }
+    }
+
+    /// Runs a durable request through the same handlers as an ordinary one. Unlike the ordinary
+    /// path, a failure is the call's outcome, so it is thrown rather than answered with `nil`.
+    private func invokeDurable(_ request: DurableRequestMessage, tokenId: String) async throws -> String {
+        let req = ServerRequestMessage(method: request.method, arguments: request.arguments)
+        onServerRequestMessageReceived?(req)
+        guard let handler = await serverRequestHandlers.handler(for: req.method) else {
+            client.logger.warning("No server-method handler registered for durable request '\(req.method)'.")
+            throw HARRRError(type: "MethodResolutionException",
+                             message: "Method '\(req.method)' not found!",
+                             code: HARRRErrorCodes.methodNotFound, version: 1)
+        }
+        let args = try await buildHandlerArgs(req, durableToken: tokenId)
+        var value = try await handler(args).value
+        if let data = value as? Data {
+            value = try await uploadAndReturnReference(data)
+        }
+        let json = try JSONSerialization.data(
+            withJSONObject: JsonHubProtocol().serializeValue(value), options: .fragmentsAllowed)
+        return String(decoding: json, as: UTF8.self)
     }
 
     // MARK: - Dispatch
@@ -140,10 +211,14 @@ public final class HARRRConnection: @unchecked Sendable {
         return try await handler(args)
     }
 
-    private func buildHandlerArgs(_ req: ServerRequestMessage) async throws -> [Any] {
+    /// `durableToken` takes the place of every cancellation token of a durable request: the
+    /// server sends an empty marker there, and the call is cancelled as a whole.
+    private func buildHandlerArgs(_ req: ServerRequestMessage, durableToken: String? = nil) async throws -> [Any] {
         var args: [Any] = []
         for anyCodable in (req.arguments ?? []) {
-            if let cancellationRef = isCancellationTokenReference(anyCodable.value) {
+            if let durableToken, isCancellationTokenReference(anyCodable.value) != nil {
+                args.append(durableToken)
+            } else if let cancellationRef = isCancellationTokenReference(anyCodable.value) {
                 // Keyed on the reference's own id, not on the request's cancellationGuid. Those are
                 // two different things: the guid cancels the call, the reference cancels this one
                 // parameter. Using the guid meant a cancellation aimed at a parameter never matched
@@ -279,8 +354,19 @@ public final class HARRRConnection: @unchecked Sendable {
             connectionCredential = accessTokenFactory
             messageCredential = accessTokenFactory
         }
+        let instanceId = options.clientInstanceId ?? UUID().uuidString
+        var hubURL = url
+        if configurationError == nil {
+            do {
+                hubURL = try ClientInstanceHandshake.addToURL(url, instanceId: instanceId)
+            } catch let error as HARRRConfigurationError {
+                configurationError = error
+            } catch {
+                configurationError = HARRRConfigurationError(message: "\(error)")
+            }
+        }
         let client = SignalRWebSocketClient(
-            url: url,
+            url: hubURL,
             hubProtocol: hubProtocol,
             accessTokenFactory: connectionCredential,
             transportCredential: transportCredential,
@@ -297,6 +383,7 @@ public final class HARRRConnection: @unchecked Sendable {
             accessTokenFactory: messageCredential ?? { "" },
             options: options,
             configurationError: configurationError,
+            clientInstanceId: instanceId,
             serverTimeout: serverTimeout,
             keepAliveInterval: keepAliveInterval,
             handshakeTimeout: handshakeTimeout
@@ -325,6 +412,9 @@ public final class HARRRConnection: @unchecked Sendable {
         } else if accessTokenFactory != nil && options.messageCredential != nil {
             configurationError = HARRRConfigurationError(message:
                 "accessTokenFactory and options.messageCredential are both set. accessTokenFactory is the former name; set only options.messageCredential.")
+        } else if options.clientInstanceId != nil {
+            configurationError = HARRRConfigurationError(message:
+                "A client instance identifier must be in the URL of a SignalRWebSocketClient before it is built. Build its URL with ClientInstanceHandshake.addToURL instead of setting options.clientInstanceId.")
         }
         let connection = HARRRConnection(
             client: client,
@@ -342,11 +432,28 @@ public final class HARRRConnection: @unchecked Sendable {
     // MARK: - Lifecycle
 
     public func start() async throws {
+        if durableCalls.isClosed {
+            throw HARRRConfigurationError(message: "The HARRRConnection has been closed.")
+        }
         if let configurationError { throw configurationError }
         try await client.start()
+        if durableCalls.isClosed {
+            await client.stop()
+            throw HARRRConfigurationError(message: "The HARRRConnection has been closed.")
+        }
+        // Not awaited: an acknowledgement may take as long as the server likes.
+        let durableCalls = self.durableCalls!
+        Task { await durableCalls.reconcile() }
     }
 
+    /// Stops the transport. Durable handlers and outcomes survive starting it again.
     public func stop() async {
+        await client.stop()
+    }
+
+    /// Ends the wrapper and aborts its running durable handlers.
+    public func close() async {
+        await durableCalls.close()
         await client.stop()
     }
 
