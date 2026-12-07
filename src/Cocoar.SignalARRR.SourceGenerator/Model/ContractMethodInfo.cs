@@ -8,6 +8,7 @@ internal readonly struct ContractMethodInfo : IEquatable<ContractMethodInfo> {
     /// <summary>The name the member is addressed by on the wire — [MessageName] if present, else <see cref="Name"/>.</summary>
     public string WireName { get; }
     public ReturnTypeCategory ReturnCategory { get; }
+    public bool IsDurable { get; }
     /// <summary>The return type and its element type without nullable annotations: for typeof and the wire.</summary>
     public string ReturnTypeFullName { get; }
     public string? ElementTypeFullName { get; }
@@ -25,6 +26,7 @@ internal readonly struct ContractMethodInfo : IEquatable<ContractMethodInfo> {
         string name,
         string wireName,
         ReturnTypeCategory returnCategory,
+        bool isDurable,
         string returnTypeFullName,
         string? elementTypeFullName,
         string returnTypeSignature,
@@ -36,6 +38,7 @@ internal readonly struct ContractMethodInfo : IEquatable<ContractMethodInfo> {
         Name = name;
         WireName = wireName;
         ReturnCategory = returnCategory;
+        IsDurable = isDurable;
         ReturnTypeFullName = returnTypeFullName;
         ElementTypeFullName = elementTypeFullName;
         ReturnTypeSignature = returnTypeSignature;
@@ -50,6 +53,7 @@ internal readonly struct ContractMethodInfo : IEquatable<ContractMethodInfo> {
         Name == other.Name &&
         WireName == other.WireName &&
         ReturnCategory == other.ReturnCategory &&
+        IsDurable == other.IsDurable &&
         ReturnTypeFullName == other.ReturnTypeFullName &&
         ElementTypeFullName == other.ElementTypeFullName &&
         ReturnTypeSignature == other.ReturnTypeSignature &&
@@ -65,6 +69,7 @@ internal readonly struct ContractMethodInfo : IEquatable<ContractMethodInfo> {
         var hash = HashCombine.Of(Name);
         hash = HashCombine.Combine(hash, HashCombine.Of(WireName));
         hash = HashCombine.Combine(hash, (int)ReturnCategory);
+        hash = HashCombine.Combine(hash, IsDurable ? 1 : 0);
         hash = HashCombine.Combine(hash, HashCombine.Of(ReturnTypeFullName));
         hash = HashCombine.Combine(hash, HashCombine.Of(ElementTypeFullName));
         hash = HashCombine.Combine(hash, HashCombine.Of(ReturnTypeSignature));

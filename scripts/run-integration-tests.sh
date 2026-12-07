@@ -6,6 +6,7 @@
 #   ./scripts/run-integration-tests.sh swift         # Swift only
 #   ./scripts/run-integration-tests.sh typescript    # TypeScript only
 #   ./scripts/run-integration-tests.sh kotlin        # Kotlin only
+#   ./scripts/run-integration-tests.sh compat        # published .NET and npm clients only
 
 set -euo pipefail
 
@@ -104,6 +105,38 @@ if [ "$FILTER" = "all" ] || [ "$FILTER" = "kotlin" ]; then
     else
         echo ""
         echo "=== Skipping Kotlin Tests (no JDK available) ==="
+    fi
+fi
+
+# --- Compatibility: published clients against this server ---
+# The last published .NET and npm clients (pinned in src/tests/compat) must keep working against a
+# newer server: apps from the app stores update late. See src/tests/compat/README.md.
+
+if [ "$FILTER" = "all" ] || [ "$FILTER" = "compat" ]; then
+    COMPAT_DIR="$REPO_ROOT/src/tests/compat"
+
+    echo ""
+    echo "=== Running compatibility tests: published .NET client ==="
+    COMPAT_FRAMEWORK_ARG=""
+    if [ -n "${DOTNET_TARGET_FRAMEWORK:-}" ]; then
+        COMPAT_FRAMEWORK_ARG="--framework $DOTNET_TARGET_FRAMEWORK"
+    fi
+    if dotnet restore "$COMPAT_DIR/dotnet" --locked-mode --verbosity quiet \
+        && dotnet test "$COMPAT_DIR/dotnet" -c Release --no-restore --verbosity quiet $COMPAT_FRAMEWORK_ARG; then
+        echo "Compatibility (.NET): PASSED"
+    else
+        echo "Compatibility (.NET): FAILED"
+        FAILED=1
+    fi
+
+    echo ""
+    echo "=== Running compatibility tests: published npm client ==="
+    # --ignore-scripts: the package's postinstall copies agent skills, which has no place here.
+    if (cd "$COMPAT_DIR/typescript" && npm ci --ignore-scripts --no-audit --no-fund && npm test); then
+        echo "Compatibility (npm): PASSED"
+    else
+        echo "Compatibility (npm): FAILED"
+        FAILED=1
     fi
 fi
 

@@ -1,0 +1,15 @@
+<Project>
+  <!-- Compatibility tests run the *published* SignalARRR clients against the server of this
+       checkout. They must build exactly as a consumer of those packages builds: nothing from the
+       repository's own props (TreatWarningsAsErrors, package metadata) and no project reference.
+       This file stops MSBuild's upward search, so src/../Directory.Build.props is not imported. -->
+  <PropertyGroup>
+    <LangVersion>latest</LangVersion>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <IsPackable>false</IsPackable>
+    <!-- Every package, transitive ones and the source generator included, is fixed by
+         packages.lock.json; CI restores in locked mode. -->
+    <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
+  </PropertyGroup>
+</Project>

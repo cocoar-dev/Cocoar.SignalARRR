@@ -174,11 +174,18 @@ jobs:
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v6
 
-      - name: Run integration tests (.NET + TypeScript + Swift + Kotlin)
+      - name: Run integration tests (.NET + TypeScript + Swift + Kotlin + published-client compat)
         env:
           DOTNET_TARGET_FRAMEWORK: net10.0
           DOTNET_TEST_FILTER: "(Type!=Performance)&(FullyQualifiedName!~BackplaneIntegrationTests)"
         run: chmod +x scripts/run-integration-tests.sh && scripts/run-integration-tests.sh
+
+      # The step above includes the published-client compatibility tests (src/tests/compat) against
+      # the server on net10.0; the server ships for net11.0 as well.
+      - name: Compatibility tests, published clients (.NET 11 server)
+        env:
+          DOTNET_TARGET_FRAMEWORK: net11.0
+        run: scripts/run-integration-tests.sh compat
 
   aot-smoke:
     name: NativeAOT smoke test (.NET client)

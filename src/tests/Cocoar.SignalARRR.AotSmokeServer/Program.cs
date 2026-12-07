@@ -2,6 +2,7 @@ using System.Text.Json.Serialization;
 using Cocoar.SignalARRR.AotSmokeServer;
 using Cocoar.SignalARRR.Server;
 using Cocoar.SignalARRR.Server.ExtensionMethods;
+using Cocoar.SignalARRR.Tests.SharedModels;
 using Microsoft.AspNetCore.Hosting.Server;
 using Microsoft.AspNetCore.Hosting.Server.Features;
 
@@ -34,6 +35,15 @@ app.MapPost("/__test/config-updated", (HttpContext context, ClientManager client
 app.MapPost("/__test/request-client-info", async (HttpContext context, ClientManager clientManager) => {
     var client = clientManager.GetTypedMethods<Cocoar.SignalARRR.Tests.SharedModels.ITestServerPushClient>(context.Request.Query["connectionId"].ToString());
     return await client.RequestClientInfo();
+});
+
+app.MapPost("/__test/durable-call", async (string instanceId, string value, ClientManager clients) => {
+    var instance = clients.GetInstance(instanceId);
+    if (instance == null) {
+        return Results.NotFound();
+    }
+
+    return Results.Text(await instance.GetTypedMethods<IDurableTestClient>().Echo(value));
 });
 
 await app.StartAsync();

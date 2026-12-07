@@ -1,6 +1,9 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Security.Claims;
+using Cocoar.SignalARRR.Common.Exceptions;
+using Cocoar.SignalARRR.Server;
+using Cocoar.SignalARRR.Tests.SharedModels;
 using Cocoar.SignalARRR.Server.ExtensionMethods;
 using IntegrationTestServer;
 using Microsoft.AspNetCore.Hosting.Server;
@@ -48,7 +51,8 @@ builder.Services.AddRouting();
 
 // EnableDetailedErrors deliberately NOT set — HARRRException extends HubException,
 // so SignalR should pass the message through regardless.
-builder.Services.AddSignalR()
+builder.Services.AddSingleton<DurableAckTestFilter>();
+builder.Services.AddSignalR(options => options.AddFilter<DurableAckTestFilter>())
     .AddJsonProtocol(options => {
         options.PayloadSerializerOptions.PropertyNamingPolicy = null;
         options.PayloadSerializerOptions.Converters.Add(new JsonStringEnumConverter());
@@ -58,7 +62,9 @@ builder.Services.AddSingleton<IUserIdProvider, QueryStringUserIdProvider>();
 
 builder.Services.AddSignalARRR(b => {
     b.AddServerMethodsFrom(typeof(TestHub).Assembly)
-        .ExposeException<WorkflowException>("workflow_invalid");
+        .ExposeException<WorkflowException>("workflow_invalid")
+        .WithDurableCallTimeout(TimeSpan.FromSeconds(15))
+        .WithMaxDurableCallsPerInstance(1);
     if (int.TryParse(Environment.GetEnvironmentVariable("SIGNALARRR_TEST_INSTANCE_CAPACITY"), out var capacity)) {
         b.WithMaxTrackedClientInstances(capacity);
     }
@@ -257,6 +263,48 @@ app.MapSignalARRRTest("/__test/trigger-client-getbyid", async (context, clientMa
     var typedClient = clientManager.GetTypedMethods<TestShared.ITestClientMethods>(connectionId);
     var result = await Task.Run(() => typedClient.GetById(id));
     return (object)result;
+});
+
+app.MapPost("/__test/trigger-durable-legacy", async (string connectionId, string value, ClientManager clients) => {
+    var client = clients.GetClientById(connectionId);
+    if (client == null) {
+        return Results.NotFound();
+    }
+
+    return Results.Ok(await client.GetTypedMethods<IDurableTestClient>().Echo(value));
+});
+
+app.MapPost("/__test/durable-call", async (
+    string instanceId, string value, int? cancelAfterMs, string? method, ClientManager clients, HttpContext context) => {
+    var instance = clients.GetInstance(instanceId);
+    if (instance == null) {
+        return Results.NotFound();
+    }
+
+    using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(context.RequestAborted);
+    if (cancelAfterMs is { } delay) {
+        cancellation.CancelAfter(delay);
+    }
+
+    try {
+        if (method == "element") {
+            return Results.Ok(await instance.GetTypedMethods<IDurableJsonTestClient>().GetElement());
+        }
+        if (method == "object") {
+            return Results.Ok(await instance.GetTypedMethods<IDurableJsonTestClient>().GetObject());
+        }
+
+        var client = instance.GetTypedMethods<IDurableTestClient>();
+        if (method == "finish") {
+            await client.Finish();
+            return Results.Ok();
+        }
+
+        string result = method == "echo" ? await client.Echo(value) : await client.Run(value, cancellation.Token);
+        return Results.Ok(result);
+    } catch (HARRRRemoteException exception) {
+        return Results.Json(exception.Error, statusCode: StatusCodes.Status422UnprocessableEntity);
+    }
 });
 
 // Server calls client method with list return

@@ -34,4 +34,12 @@ internal static class Diagnostics {
         category: "SignalARRR",
         defaultSeverity: DiagnosticSeverity.Error,
         isEnabledByDefault: true);
+
+    public static readonly DiagnosticDescriptor InvalidDurableSignature = new(
+        id: "SIGNALARRR005",
+        title: "Durable methods require a task without streams",
+        messageFormat: "Durable method '{0}' must return Task or Task<T> and cannot declare streamed arguments or results",
+        category: "SignalARRR",
+        defaultSeverity: DiagnosticSeverity.Error,
+        isEnabledByDefault: true);
 }

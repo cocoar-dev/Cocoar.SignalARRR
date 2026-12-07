@@ -11,6 +11,8 @@ namespace Cocoar.SignalARRR.Server {
 
         Task SendClientAsync(string clientId, ServerRequestMessage serverRequestMessage, CancellationToken cancellationToken);
 
+        Task SendProtocolMessageAsync(string clientId, string methodName, object argument, CancellationToken cancellationToken);
+
         Task<string> Challenge(string clientId);
 
         Task CancelToken(string clientId, Guid id);

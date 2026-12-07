@@ -1,6 +1,7 @@
 using System.Runtime.CompilerServices;
 using System.Text.Json.Serialization;
 using Cocoar.SignalARRR.Client;
+using Cocoar.SignalARRR.Common;
 using Cocoar.SignalARRR.Tests.SharedModels;
 using Microsoft.AspNetCore.SignalR.Client;
 using Microsoft.Extensions.DependencyInjection;
@@ -49,12 +50,14 @@ static async Task<object?> ExpectUnauthorized(Func<Task<string>> call) {
 
 HARRRConnection? connection = null;
 var push = new PushClient();
+var instanceId = $"aot-{Guid.NewGuid():N}";
 using var http = new HttpClient();
 
 await Step("Create", () => {
     connection = HARRRConnection.Create(b => b
         .WithUrl($"{url}/signalr/testhub")
-        .AddJsonProtocol(o => o.PayloadSerializerOptions.TypeInfoResolverChain.Insert(0, AppJson.Default)));
+        .AddJsonProtocol(o => o.PayloadSerializerOptions.TypeInfoResolverChain.Insert(0, AppJson.Default)),
+        options => options.WithClientInstanceId(instanceId));
     return Task.FromResult<object?>("created");
 });
 if (connection is null) return 1;
@@ -62,6 +65,7 @@ var c = connection;
 
 await Step("RegisterInterface", () => {
     c.RegisterInterface<ITestServerPushClient>(push);
+    c.RegisterInterface<IDurableTestClient>(new DurableClient());
     return Task.FromResult<object?>("registered");
 });
 await Step("StartAsync", async () => { await c.StartAsync(); return c.ConnectionId; });
@@ -106,6 +110,13 @@ await Step("Server->Client RequestClientInfo() -> Task<string>", async () => {
     var response = await http.PostAsync($"{url}/__test/request-client-info?connectionId={c.ConnectionId}", null);
     var body = await response.Content.ReadAsStringAsync();
     Expect(response.IsSuccessStatusCode && body.Contains("aot-smoke-client"), $"{(int)response.StatusCode} {body}");
+    return body;
+});
+
+await Step("Server->Client durable result", async () => {
+    var response = await http.PostAsync($"{url}/__test/durable-call?instanceId={instanceId}&method=echo&value=aot-durable", null);
+    var body = await response.Content.ReadAsStringAsync();
+    Expect(response.IsSuccessStatusCode && body.Trim('"') == "aot-durable", $"{(int)response.StatusCode} {body}");
     return body;
 });
 
@@ -168,4 +179,17 @@ internal sealed class PushClient : ITestServerPushClient {
     public void PushNotification(string message) => Push.TrySetResult(message);
     public void ConfigUpdated(string? path, string configJson) => Config.TrySetResult($"path={path ?? "null"} json={configJson}");
     public Task<string> RequestClientInfo() => Task.FromResult("aot-smoke-client");
+}
+
+internal sealed class DurableClient : IDurableTestClient {
+    public Task<string> Echo(string value) {
+        if (DurableCallContext.Current == null) {
+            throw new InvalidOperationException("The handler did not run in a durable call.");
+        }
+        return Task.FromResult(value);
+    }
+
+    public Task<string> Run(string value, CancellationToken cancellationToken) => Echo(value);
+
+    public Task Finish() => Task.CompletedTask;
 }

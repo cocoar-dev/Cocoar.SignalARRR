@@ -1,0 +1,15 @@
+<Project>
+  <!-- Own central package versions; stops the upward search so src/Directory.Packages.props, which
+       pins the versions the checkout builds with, does not apply here. -->
+  <PropertyGroup>
+    <ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- The latest published 6.0.x client; see README.md for raising it. -->
+    <PackageVersion Include="Cocoar.SignalARRR.Client" Version="[6.0.0-beta.2]" />
+    <PackageVersion Include="Microsoft.NET.Test.Sdk" Version="18.3.0" />
+    <PackageVersion Include="xunit.v3" Version="3.2.2" />
+    <PackageVersion Include="xunit.runner.visualstudio" Version="3.1.5" />
+  </ItemGroup>
+</Project>

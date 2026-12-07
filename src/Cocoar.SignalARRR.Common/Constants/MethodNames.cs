@@ -14,6 +14,10 @@ namespace Cocoar.SignalARRR.Common.Constants {
 
         public const string InvokeServerRequest = "InvokeServerRequest";
 
+        public const string InvokeDurableRequest = "InvokeDurableRequest";
+        public const string CompleteDurableCall = "CompleteDurableCall";
+        public const string CancelDurableCall = "CancelDurableCall";
+
         public const string ChallengeAuthentication = "ChallengeAuthentication";
         public const string InvokeServerMessage = "InvokeServerMessage";
 

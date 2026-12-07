@@ -72,6 +72,13 @@ internal static class ProxyEmitter {
 
         var methodNameExpr = $"Prefix + \"|{method.WireName}\"";
 
+        if (method.IsDurable) {
+            var resultType = method.ReturnCategory == ReturnTypeCategory.TaskOfT ? $"<{method.ElementTypeSignature}>" : "";
+            var genericArguments = method.TypeParameterNames.Length > 0 ? $", {genericArgsExpr}" : "";
+            sb.AppendLine($"        => _helper.InvokeDurableAsync{resultType}({methodNameExpr}, {argsExpr}, {ctExpr}{genericArguments});");
+            return;
+        }
+
         switch (method.ReturnCategory) {
             case ReturnTypeCategory.Void:
                 sb.AppendLine($"        => _helper.Send({methodNameExpr}, {argsExpr}, {genericArgsExpr}, {ctExpr});");

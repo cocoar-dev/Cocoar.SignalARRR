@@ -9,3 +9,4 @@ SARRR001 | SignalARRR | Error | Diagnostics
 SARRR002 | SignalARRR | Error | Diagnostics
 SARRR003 | SignalARRR | Error | Diagnostics
 SARRR004 | SignalARRR | Error | Diagnostics
+SIGNALARRR005 | SignalARRR | Error | Diagnostics

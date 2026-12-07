@@ -51,6 +51,9 @@ namespace Cocoar.SignalARRR.Common {
         /// </remarks>
         public const string UploadSlotLimitReached = "upload_slot_limit_reached";
 
+        /// <summary>The instance already has the maximum number of pending durable calls.</summary>
+        public const string DurableLimitReached = "durable_limit_reached";
+
         /// <summary>The invoked method itself threw — the default bucket.</summary>
         public const string Internal = "internal";
 
@@ -68,6 +71,7 @@ namespace Cocoar.SignalARRR.Common {
                 case Timeout:
                 case NoClientResponded:
                 case UploadSlotLimitReached:
+                case DurableLimitReached:
                 case Internal:
                     return code;
                 default:

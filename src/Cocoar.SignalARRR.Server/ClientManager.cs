@@ -99,17 +99,20 @@ namespace Cocoar.SignalARRR.Server {
             && features.Contains(ClientInstanceHandshake.DurableCallsFeature, StringComparer.Ordinal);
 
         internal T CreateTypedMethodsProxy<T>(string connectionId) where T : class {
+            return ProxyCreator.CreateInstanceFromInterface<T>(CreateConnectionHelper(connectionId));
+        }
+
+        internal ProxyCreatorHelper CreateConnectionHelper(string connectionId) {
             var ctx = GetClientById(connectionId);
             if (ctx != null) {
-                return ctx.GetTypedMethods<T>();
+                return new ServerProxyCreatorHelper(ctx, null);
             }
 
             if (!Backplane.IsEnabled) {
                 throw new InvalidOperationException($"Client not found: {connectionId}");
             }
 
-            var helper = new BackplaneClientProxyCreatorHelper(null, connectionId, Backplane);
-            return ProxyCreator.CreateInstanceFromInterface<T>(helper);
+            return new BackplaneClientProxyCreatorHelper(null, connectionId, Backplane);
         }
 
         /// <summary>

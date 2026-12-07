@@ -15,6 +15,16 @@ namespace Cocoar.SignalARRR.ProxyGenerator {
         public abstract T Invoke<T>(string methodName, IEnumerable<object> arguments, string[] genericArguments, CancellationToken cancellationToken = default);
         public abstract Task<T> InvokeAsync<T>(string methodName, IEnumerable<object> arguments, string[] genericArguments, CancellationToken cancellationToken = default);
 
+        /// <summary>Invokes a durable contract method. The default uses the ordinary invoke path.</summary>
+        public virtual Task<T> InvokeDurableAsync<T>(
+            string methodName, IEnumerable<object> arguments, CancellationToken cancellationToken, string[]? genericArguments = null) =>
+            InvokeAsync<T>(methodName, arguments, genericArguments ?? Array.Empty<string>(), cancellationToken);
+
+        /// <summary>Invokes a durable contract method that has no result. The default sends it as usual.</summary>
+        public virtual Task InvokeDurableAsync(
+            string methodName, IEnumerable<object> arguments, CancellationToken cancellationToken, string[]? genericArguments = null) =>
+            SendAsync(methodName, arguments, genericArguments ?? Array.Empty<string>(), cancellationToken);
+
         public abstract IAsyncEnumerable<TResult> StreamAsync<TResult>(string methodName, IEnumerable<object> arguments, string[] genericArguments, CancellationToken cancellationToken = default);
 
         /// <summary>

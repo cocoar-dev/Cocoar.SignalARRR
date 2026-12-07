@@ -121,6 +121,9 @@ namespace Cocoar.SignalARRR.Server {
                     client.AcceptInstanceClaim();
                 }
                 await connectionRegistry.RegisterConnectionAsync(client).ConfigureAwait(false);
+                if (client.HasInstanceClaim) {
+                    ServiceProvider.GetRequiredService<DurableCallRegistry>().OnRegistered(client.InstanceId!);
+                }
                 registryStopwatch.Stop();
                 SignalARRRServerTelemetry.RecordConnectionPhase(
                     SignalARRRServerTelemetry.ConnectionSetupDuration, hubName, "register-registry", registryStopwatch.Elapsed.TotalMilliseconds);
@@ -429,6 +432,10 @@ namespace Cocoar.SignalARRR.Server {
                 Logger.LogError(ex, "Error completing stream for StreamId: {StreamId}", streamId);
             }
         }
+
+        /// <summary>Acknowledges the outcome of an invocation made to this client instance.</summary>
+        public Task CompleteDurableCall(string callId, Cocoar.SignalARRR.Common.DurableOutcome outcome) =>
+            ServiceProvider.GetRequiredService<DurableCallRegistry>().CompleteAsync(ClientContext, callId, outcome);
 
         /// <summary>
         /// Called by clients to request an upload URL for sending a Stream to the server.
