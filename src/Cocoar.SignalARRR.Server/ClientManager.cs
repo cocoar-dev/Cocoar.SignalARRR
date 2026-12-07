@@ -3,6 +3,8 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
+using Cocoar.SignalARRR.Common.Constants;
+using Cocoar.SignalARRR.Common.Helper;
 using Cocoar.SignalARRR.ProxyGenerator;
 using Microsoft.AspNetCore.SignalR;
 using Microsoft.Extensions.DependencyInjection;
@@ -54,6 +56,47 @@ namespace Cocoar.SignalARRR.Server {
         public ClientContext? GetClientById(string id) {
             return HARRRClientManager.GetClient(id);
         }
+
+        /// <summary>Finds a previously registered instance, including while its client is offline.</summary>
+        public ClientInstance? GetInstance(string instanceId) {
+            ArgumentException.ThrowIfNullOrWhiteSpace(instanceId);
+            return SyncOverAsync.Run(() => ConnectionRegistry.FindInstanceConnectionIdAsync(instanceId)) == null
+                ? null
+                : new ClientInstance(this, instanceId);
+        }
+
+        /// <summary>Finds the current connection for this instance across the cluster.</summary>
+        public async Task<IReadOnlyList<SignalARRRConnectionSnapshot>> FindInstanceAsync<THub>(
+            string instanceId, CancellationToken cancellationToken = default) where THub : HARRR {
+            ArgumentException.ThrowIfNullOrWhiteSpace(instanceId);
+            var connection = await FindInstanceConnectionAsync(instanceId, typeof(THub), cancellationToken).ConfigureAwait(false);
+            return connection == null ? Array.Empty<SignalARRRConnectionSnapshot>() : new[] { connection };
+        }
+
+        internal async Task<SignalARRRConnectionSnapshot?> FindInstanceConnectionAsync(
+            string instanceId, Type? hubType, CancellationToken cancellationToken = default) {
+            var connectionId = await ConnectionRegistry.FindInstanceConnectionIdAsync(instanceId, cancellationToken).ConfigureAwait(false);
+            if (connectionId == null) {
+                return null;
+            }
+
+            if (ConnectionRegistry.IsEnabled) {
+                var registration = await ConnectionRegistry.FindConnectionAsync(connectionId, cancellationToken).ConfigureAwait(false);
+                return registration != null && (hubType == null || registration.HubType == WireTypeName.From(hubType))
+                    ? MapConnectionSnapshot(registration)
+                    : null;
+            }
+
+            var client = GetClientById(connectionId);
+            return client != null && (hubType == null || client.HARRRType == hubType)
+                ? MapConnectionSnapshot(client)
+                : null;
+        }
+
+        internal static bool SupportsDurableCalls(SignalARRRConnectionSnapshot? connection) =>
+            connection != null
+            && connection.Attributes.TryGetValue(ClientInstanceHandshake.FeaturesParameter, out var features)
+            && features.Contains(ClientInstanceHandshake.DurableCallsFeature, StringComparer.Ordinal);
 
         internal T CreateTypedMethodsProxy<T>(string connectionId) where T : class {
             var ctx = GetClientById(connectionId);

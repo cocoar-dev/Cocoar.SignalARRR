@@ -26,5 +26,9 @@ namespace IntegrationTestServer {
         }
 
         public string GetName() => "MyName";
+
+        public string? GetInstanceId() => ClientContext.InstanceId;
+
+        public bool IsDurableInstance() => ClientContext.SupportsDurableCalls;
     }
 }

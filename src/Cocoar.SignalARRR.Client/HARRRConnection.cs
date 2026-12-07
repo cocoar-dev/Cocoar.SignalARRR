@@ -231,6 +231,12 @@ namespace Cocoar.SignalARRR.Client {
             var intermediateBuilder = new HubConnectionBuilder();
             builder(intermediateBuilder);
             var options = BuildOptions(optionsBuilder);
+            var instanceId = options.ClientInstanceId ?? Guid.NewGuid().ToString("N");
+            intermediateBuilder.Services.Configure<HttpConnectionOptions>(httpOptions => {
+                if (httpOptions.Url != null) {
+                    httpOptions.Url = ClientInstanceHandshake.AddToUrl(httpOptions.Url, instanceId);
+                }
+            });
             var connectionCredential = options.ConnectionCredential;
             if (connectionCredential != null) {
                 // Registered after the caller's WithUrl, so it runs after the options WithUrl set.
@@ -248,6 +254,11 @@ namespace Cocoar.SignalARRR.Client {
 
         public static HARRRConnection Create(HubConnection hubConnection, Action<HARRRConnectionOptionsBuilder>? optionsBuilder = null) {
             var options = BuildOptions(optionsBuilder);
+            if (options.ClientInstanceId != null) {
+                throw new ArgumentException(
+                    "A client instance identifier must be set on the URL before building a HubConnection. Use the builder overload of Create or ClientInstanceHandshake.AddToUrl.",
+                    nameof(optionsBuilder));
+            }
             if (options.ConnectionCredential != null) {
                 throw new ArgumentException(
                     "A connection credential cannot be applied to a HubConnection that is already built: SignalR fixed its AccessTokenProvider when it was built. " +

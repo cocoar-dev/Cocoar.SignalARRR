@@ -169,6 +169,95 @@ namespace Cocoar.SignalARRR.IntegrationTests {
             Assert.True(received.GetProperty("payloadValid").GetBoolean(), "The relayed payload was corrupted.");
         }
 
+        [Fact]
+        public async Task ClientInstance_IsVisibleAcrossNodesAndFollowsTheNewestConnection() {
+            var ct = TestContext.Current.CancellationToken;
+            var instanceId = $"worker #/{Guid.NewGuid():N}";
+            var lookup = $"/__test/client-instance?instanceId={Uri.EscapeDataString(instanceId)}";
+
+            await using var first = HARRRConnection.Create(
+                builder => builder.WithUrl($"{_fixture.ServerUrl1}/signalr/reconnecthub"),
+                options => options.WithClientInstanceId(instanceId));
+            await first.StartAsync(ct);
+            Assert.Equal(instanceId, await first.InvokeAsync<string>("GetInstanceId", ct));
+            await WaitForPresenceContainsConnection(_fixture.ServerUrl2 + lookup, first.ConnectionId!, ct);
+
+            await using var second = HARRRConnection.Create(
+                builder => builder.WithUrl($"{_fixture.ServerUrl2}/signalr/reconnecthub"),
+                options => options.WithClientInstanceId(instanceId));
+            await second.StartAsync(ct);
+            Assert.Equal(instanceId, await second.InvokeAsync<string>("GetInstanceId", ct));
+            await WaitForPresenceContainsConnection(_fixture.ServerUrl1 + lookup, second.ConnectionId!, ct);
+            await second.StopAsync(ct);
+
+            // The superseded connection is still open, but the instance is now offline.
+            Assert.Equal("MyName", await first.InvokeAsync<string>("GetName", ct));
+            await WaitForPresenceArrayLength(_fixture.ServerUrl1 + lookup, 0, ct);
+        }
+
+        [Fact]
+        public async Task ClientInstance_OnlyOnePrincipalCanClaimAnInstanceConcurrently() {
+            var ct = TestContext.Current.CancellationToken;
+            var instanceId = Guid.NewGuid().ToString("N");
+            var lookup = $"/__test/client-instance?instanceId={instanceId}";
+
+            await using var first = ConnectAs(_fixture.ServerUrl1, "first");
+            await using var second = ConnectAs(_fixture.ServerUrl2, "second");
+            await Task.WhenAll(first.StartAsync(ct), second.StartAsync(ct));
+            var claimed = await Task.WhenAll(
+                first.InvokeAsync<bool>("IsDurableInstance", ct),
+                second.InvokeAsync<bool>("IsDurableInstance", ct));
+            Assert.NotEqual(claimed[0], claimed[1]);
+
+            var winner = claimed[0] ? first : second;
+            var loser = claimed[0] ? second : first;
+            await WaitForPresenceContainsConnection(_fixture.ServerUrl1 + lookup, winner.ConnectionId!, ct);
+            await winner.StopAsync(ct);
+            await WaitForPresenceArrayLength(_fixture.ServerUrl2 + lookup, 0, ct);
+
+            await loser.StopAsync(ct);
+            await loser.StartAsync(ct);
+            Assert.False(await loser.InvokeAsync<bool>("IsDurableInstance", ct));
+            await WaitForPresenceArrayLength(_fixture.ServerUrl1 + lookup, 0, ct);
+
+            HARRRConnection ConnectAs(string server, string user) =>
+                HARRRConnection.Create(builder => builder.WithUrl($"{server}/signalr/reconnecthub",
+                    options => options.Headers["X-Test-Instance-User"] = user),
+                    options => options.WithClientInstanceId(instanceId));
+        }
+
+        [Fact]
+        public async Task ClientInstance_AdmissionIsBoundedAcrossNodesAndExistingOwnersCanReturn() {
+            using var cluster = _fixture.CreateIsolatedFixture(instanceCapacity: 1);
+            var ct = TestContext.Current.CancellationToken;
+            var anonymousId = Guid.NewGuid().ToString("N");
+
+            await using var original = Connect(cluster.ServerUrl1, anonymousId);
+            await original.StartAsync(ct);
+            Assert.True(await original.InvokeAsync<bool>("IsDurableInstance", ct));
+            await original.StopAsync(ct);
+
+            await using var excess = Connect(cluster.ServerUrl2, Guid.NewGuid().ToString("N"));
+            await excess.StartAsync(ct);
+            Assert.False(await excess.InvokeAsync<bool>("IsDurableInstance", ct));
+            Assert.Equal("MyName", await excess.InvokeAsync<string>("GetName", ct));
+
+            await using var returning = Connect(cluster.ServerUrl2, anonymousId);
+            await returning.StartAsync(ct);
+            Assert.True(await returning.InvokeAsync<bool>("IsDurableInstance", ct));
+
+            await using var authenticated = Connect(cluster.ServerUrl2, Guid.NewGuid().ToString("N"), "worker");
+            await authenticated.StartAsync(ct);
+            Assert.True(await authenticated.InvokeAsync<bool>("IsDurableInstance", ct));
+
+            static HARRRConnection Connect(string server, string id, string? user = null) =>
+                HARRRConnection.Create(builder => builder.WithUrl($"{server}/signalr/reconnecthub", options => {
+                    if (user != null) {
+                        options.Headers["X-Test-Instance-User"] = user;
+                    }
+                }), options => options.WithClientInstanceId(id));
+        }
+
         private static async Task<JsonElement> GetClusterEvents(string serverUrl, string prefix, CancellationToken cancellationToken) {
             using var http = new HttpClient();
             var response = await http.GetAsync($"{serverUrl}/__test/cluster-subject-received?prefix={Uri.EscapeDataString(prefix)}", cancellationToken);

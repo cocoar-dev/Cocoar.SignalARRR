@@ -41,7 +41,7 @@ namespace Cocoar.SignalARRR.IntegrationTests {
             }
 
             var claims = new List<Claim> {
-                new("name", "TestUser"),
+                new("name", Request.Headers["X-Test-User"].FirstOrDefault() ?? "TestUser"),
                 new(ClaimTypes.Role, "testrole"),
                 new("access_token", token)
             };
@@ -83,6 +83,7 @@ namespace Cocoar.SignalARRR.IntegrationTests {
     public class AuthTestServerFixture : IDisposable {
         private readonly IHost _host;
         public string ServerUrl { get; }
+        internal ClientManager Clients => _host.Services.GetRequiredService<ClientManager>();
 
         public AuthTestServerFixture() {
             var hostBuilder = new HostBuilder()

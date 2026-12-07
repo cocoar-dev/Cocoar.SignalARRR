@@ -65,7 +65,7 @@ namespace Cocoar.SignalARRR.IntegrationTests {
         protected MultiNodeSignalARRRServerFixture(BackplaneProvider provider) : this(provider, null, null) {
         }
 
-        internal MultiNodeSignalARRRServerFixture(BackplaneProvider provider, TimeSpan? heartbeatInterval, TimeSpan? nodeTimeout, TimeSpan? invokeTimeout = null, bool? catchUp = null) {
+        internal MultiNodeSignalARRRServerFixture(BackplaneProvider provider, TimeSpan? heartbeatInterval, TimeSpan? nodeTimeout, TimeSpan? invokeTimeout = null, bool? catchUp = null, int? instanceCapacity = null) {
             Provider = provider;
             _heartbeatInterval = heartbeatInterval;
             _nodeTimeout = nodeTimeout;
@@ -98,16 +98,16 @@ namespace Cocoar.SignalARRR.IntegrationTests {
             var tfm = $"net{Environment.Version.Major}.0";
             var serverAssemblyPath = IntegrationTestServerPathResolver.GetAssemblyPath(tfm);
 
-            _server1 = StartServerProcess(serverAssemblyPath, provider, ConnectionString, ChannelPrefix, NodeId1, _heartbeatInterval, _nodeTimeout, _invokeTimeout, _catchUp, out var serverUrl1);
-            _server2 = StartServerProcess(serverAssemblyPath, provider, ConnectionString, ChannelPrefix, NodeId2, _heartbeatInterval, _nodeTimeout, _invokeTimeout, _catchUp, out var serverUrl2);
+            _server1 = StartServerProcess(serverAssemblyPath, provider, ConnectionString, ChannelPrefix, NodeId1, _heartbeatInterval, _nodeTimeout, _invokeTimeout, _catchUp, instanceCapacity, out var serverUrl1);
+            _server2 = StartServerProcess(serverAssemblyPath, provider, ConnectionString, ChannelPrefix, NodeId2, _heartbeatInterval, _nodeTimeout, _invokeTimeout, _catchUp, instanceCapacity, out var serverUrl2);
 
             ServerUrl1 = serverUrl1;
             ServerUrl2 = serverUrl2;
         }
 
         /// <summary>A second, independent two-node cluster on the same provider, with its own store and timings.</summary>
-        public MultiNodeSignalARRRServerFixture CreateIsolatedFixture(TimeSpan? heartbeatInterval = null, TimeSpan? nodeTimeout = null, TimeSpan? invokeTimeout = null) {
-            return new MultiNodeSignalARRRServerFixture(Provider, heartbeatInterval, nodeTimeout, invokeTimeout);
+        public MultiNodeSignalARRRServerFixture CreateIsolatedFixture(TimeSpan? heartbeatInterval = null, TimeSpan? nodeTimeout = null, TimeSpan? invokeTimeout = null, int? instanceCapacity = null) {
+            return new MultiNodeSignalARRRServerFixture(Provider, heartbeatInterval, nodeTimeout, invokeTimeout, instanceCapacity: instanceCapacity);
         }
 
         public void Dispose() {
@@ -205,6 +205,7 @@ namespace Cocoar.SignalARRR.IntegrationTests {
             TimeSpan? nodeTimeout,
             TimeSpan? invokeTimeout,
             bool? catchUp,
+            int? instanceCapacity,
             out string serverUrl) {
             var urlFile = Path.Combine(Path.GetTempPath(), $"signalarrr-test-{Guid.NewGuid()}.url");
 
@@ -235,6 +236,9 @@ namespace Cocoar.SignalARRR.IntegrationTests {
             }
             if (catchUp.HasValue) {
                 process.StartInfo.Environment["SIGNALARRR_BACKPLANE_CATCH_UP"] = catchUp.Value ? "true" : "false";
+            }
+            if (instanceCapacity.HasValue) {
+                process.StartInfo.Environment["SIGNALARRR_TEST_INSTANCE_CAPACITY"] = instanceCapacity.Value.ToString();
             }
             process.Start();
 

@@ -120,6 +120,10 @@ namespace Cocoar.SignalARRR.Server {
 
         Task RegisterConnectionAsync(ClientContext clientContext, CancellationToken cancellationToken = default);
 
+        Task<bool> RegisterInstanceAsync(string instanceId, string owner, string connectionId, int capacity, CancellationToken cancellationToken = default);
+
+        Task<string?> FindInstanceConnectionIdAsync(string instanceId, CancellationToken cancellationToken = default);
+
         Task UnregisterConnectionAsync(string connectionId, CancellationToken cancellationToken = default);
 
         Task<SignalARRRConnectionRegistration?> FindConnectionAsync(string connectionId, CancellationToken cancellationToken = default);
@@ -264,7 +268,44 @@ namespace Cocoar.SignalARRR.Server {
     }
 
     internal sealed class DisabledSignalARRRConnectionRegistry : ISignalARRRConnectionRegistry {
+        private readonly object _instanceLock = new();
+        private readonly Dictionary<string, (string Owner, string ConnectionId)> _instances = new(StringComparer.Ordinal);
+        private int _anonymousInstances;
+
         public bool IsEnabled => false;
+
+        public Task<bool> RegisterInstanceAsync(string instanceId, string owner, string connectionId, int capacity, CancellationToken cancellationToken = default) {
+            cancellationToken.ThrowIfCancellationRequested();
+            lock (_instanceLock) {
+                if (_instances.TryGetValue(instanceId, out var current)) {
+                    if (current.Owner != owner) {
+                        return Task.FromResult(false);
+                    }
+
+                    _instances[instanceId] = (owner, connectionId);
+                    return Task.FromResult(true);
+                }
+
+                var anonymous = owner == ClientContext.AnonymousInstanceOwner;
+                var count = anonymous ? _anonymousInstances : _instances.Count - _anonymousInstances;
+                if (count >= capacity) {
+                    return Task.FromResult(false);
+                }
+
+                _instances.Add(instanceId, (owner, connectionId));
+                if (anonymous) {
+                    _anonymousInstances++;
+                }
+                return Task.FromResult(true);
+            }
+        }
+
+        public Task<string?> FindInstanceConnectionIdAsync(string instanceId, CancellationToken cancellationToken = default) {
+            cancellationToken.ThrowIfCancellationRequested();
+            lock (_instanceLock) {
+                return Task.FromResult(_instances.TryGetValue(instanceId, out var current) ? current.ConnectionId : null);
+            }
+        }
 
         public Task RegisterConnectionAsync(ClientContext clientContext, CancellationToken cancellationToken = default) {
             return Task.CompletedTask;

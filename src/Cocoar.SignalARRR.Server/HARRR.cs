@@ -115,6 +115,11 @@ namespace Cocoar.SignalARRR.Server {
                 var connectionRegistry = ServiceProvider.GetRequiredService<ISignalARRRConnectionRegistry>();
 
                 var registryStopwatch = Stopwatch.StartNew();
+                if (client.InstanceId is { } instanceId && client.InstanceOwner is { } owner
+                    && await connectionRegistry.RegisterInstanceAsync(instanceId, owner, client.Id,
+                        ServiceProvider.GetRequiredService<SignalARRRServerOptions>().MaxTrackedClientInstances).ConfigureAwait(false)) {
+                    client.AcceptInstanceClaim();
+                }
                 await connectionRegistry.RegisterConnectionAsync(client).ConfigureAwait(false);
                 registryStopwatch.Stop();
                 SignalARRRServerTelemetry.RecordConnectionPhase(

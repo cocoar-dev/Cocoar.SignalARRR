@@ -5,6 +5,7 @@ using System.Net;
 using System.Security.Claims;
 using System.Security.Cryptography.X509Certificates;
 using System.Threading.Tasks;
+using Cocoar.SignalARRR.Common.Constants;
 using Cocoar.SignalARRR.ProxyGenerator;
 using Cocoar.SignalARRR.Server.ExtensionMethods;
 using Microsoft.AspNetCore.Authentication;
@@ -18,7 +19,18 @@ using Microsoft.Extensions.Primitives;
 namespace Cocoar.SignalARRR.Server {
 
     public class ClientContext {
+        internal const string AnonymousInstanceOwner = "anonymous";
+
         public string Id { get; }
+        public string? InstanceId { get; }
+        public IReadOnlyList<string> Features { get; }
+        public bool SupportsDurableCalls => HasInstanceClaim
+            && Features.Contains(ClientInstanceHandshake.DurableCallsFeature, StringComparer.Ordinal);
+
+        // A message credential may change User later. The transport principal owns the instance.
+        internal string? InstanceOwner { get; }
+        internal bool HasInstanceClaim { get; private set; }
+
         internal Type HARRRType { get; }
         public IPAddress? RemoteIp { get; }
         public ClaimsPrincipal User { get; private set; } = null!;
@@ -110,6 +122,18 @@ namespace Cocoar.SignalARRR.Server {
             User = hubCallerContext.User ?? new ClaimsPrincipal();
             UserIdentifier = ResolveUserIdentifier(hubCallerContext.UserIdentifier, User);
             HARRRType = hub.GetType();
+            var instance = httpContext.Request.Query[ClientInstanceHandshake.InstanceParameter];
+            if (instance.Count == 1 && instance[0] is { } id && ClientInstanceHandshake.IsValidInstanceId(id)) {
+                InstanceId = id;
+            }
+            Features = Array.AsReadOnly(httpContext.Request.Query[ClientInstanceHandshake.FeaturesParameter]
+                .ToString().Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries));
+            if (User.Identity?.IsAuthenticated == true) {
+                var name = User.Identity.Name ?? UserIdentifier;
+                InstanceOwner = string.IsNullOrWhiteSpace(name) || name.Contains('\0') ? null : "user:" + name;
+            } else {
+                InstanceOwner = AnonymousInstanceOwner;
+            }
 
             // Get configured auth cache duration (default: 3 minutes)
             var serverOptions = ServiceProvider.GetService<SignalARRRServerOptions>();
@@ -144,7 +168,18 @@ namespace Cocoar.SignalARRR.Server {
             }
         }
 
-        public ClientAttributes Attributes { get; } = new ClientAttributes();
+        internal void AcceptInstanceClaim() {
+            var attributes = new ClientAttributes();
+            foreach (var (name, value) in Attributes) {
+                attributes.Set(name, value);
+            }
+            attributes.Set(ClientInstanceHandshake.InstanceParameter, InstanceId);
+            attributes.Set(ClientInstanceHandshake.FeaturesParameter, new StringValues(Features.ToArray()));
+            Attributes = attributes;
+            HasInstanceClaim = true;
+        }
+
+        public ClientAttributes Attributes { get; private set; } = new ClientAttributes();
 
         private readonly HashSet<string> _groups = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 

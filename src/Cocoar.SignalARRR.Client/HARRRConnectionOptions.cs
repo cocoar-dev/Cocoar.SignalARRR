@@ -1,5 +1,6 @@
 using System;
 using System.Threading.Tasks;
+using Cocoar.SignalARRR.Common.Constants;
 
 namespace Cocoar.SignalARRR.Client {
 
@@ -16,6 +17,9 @@ namespace Cocoar.SignalARRR.Client {
     /// implicitly: setting one of the two sets only that one.
     /// </remarks>
     public class HARRRConnectionOptions {
+        /// <summary>The instance identifier to reuse across reconnects and application restarts.</summary>
+        public string? ClientInstanceId { get; set; }
+
 
         /// <summary>
         /// Authenticates the connection: the negotiate request and the transport. Set on SignalR's
@@ -64,6 +68,17 @@ namespace Cocoar.SignalARRR.Client {
     public class HARRRConnectionOptionsBuilder {
 
         private HARRRConnectionOptions Options { get; } = new HARRRConnectionOptions();
+
+        /// <summary>Overrides the instance identifier generated for this connection.</summary>
+        public HARRRConnectionOptionsBuilder WithClientInstanceId(string instanceId) {
+            if (!ClientInstanceHandshake.IsValidInstanceId(instanceId)) {
+                throw new ArgumentException(
+                    $"A client instance identifier must be nonempty and fit in {ClientInstanceHandshake.MaxInstanceIdBytes} UTF-8 bytes.",
+                    nameof(instanceId));
+            }
+            Options.ClientInstanceId = instanceId;
+            return this;
+        }
 
         public static implicit operator HARRRConnectionOptions(HARRRConnectionOptionsBuilder builder) {
             return builder?.Options!;

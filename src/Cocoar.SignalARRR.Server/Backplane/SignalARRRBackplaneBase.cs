@@ -445,6 +445,10 @@ namespace Cocoar.SignalARRR.Server {
 
         // --- ISignalARRRConnectionRegistry ---
 
+        public abstract Task<bool> RegisterInstanceAsync(string instanceId, string owner, string connectionId, int capacity, CancellationToken cancellationToken = default);
+
+        public abstract Task<string?> FindInstanceConnectionIdAsync(string instanceId, CancellationToken cancellationToken = default);
+
         public Task RegisterConnectionAsync(ClientContext clientContext, CancellationToken cancellationToken = default) {
             var registration = new SignalARRRConnectionRegistration {
                 ConnectionId = clientContext.Id,

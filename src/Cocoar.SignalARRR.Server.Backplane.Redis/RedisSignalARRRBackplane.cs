@@ -110,6 +110,44 @@ namespace Cocoar.SignalARRR.Server {
             await _database.SetAddAsync(GetNodeConnectionsKey(registration.NodeId), registration.ConnectionId).ConfigureAwait(false);
         }
 
+        public override async Task<bool> RegisterInstanceAsync(string instanceId, string owner, string connectionId, int capacity, CancellationToken cancellationToken = default) {
+            var database = _database ?? throw new InvalidOperationException("SignalARRR Redis backplane has not been started.");
+            cancellationToken.ThrowIfCancellationRequested();
+
+            // One hash keeps ownership and both admission counters in one atomic operation.
+            const string script = """
+                local ownerField = 'owner:' .. ARGV[1]
+                local owner = redis.call('HGET', KEYS[1], ownerField)
+                if owner and owner ~= ARGV[2] then
+                    return 0
+                end
+                if not owner then
+                    local count = tonumber(redis.call('HGET', KEYS[1], ARGV[4]) or '0')
+                    if count >= tonumber(ARGV[5]) then
+                        return 0
+                    end
+                    redis.call('HSET', KEYS[1], ownerField, ARGV[2])
+                    redis.call('HINCRBY', KEYS[1], ARGV[4], 1)
+                end
+                redis.call('HSET', KEYS[1], 'connection:' .. ARGV[1], ARGV[3])
+                return 1
+                """;
+            var pool = owner == ClientContext.AnonymousInstanceOwner ? "anonymous-count" : "authenticated-count";
+            var result = await database.ScriptEvaluateAsync(script,
+                new RedisKey[] { InstanceRegistryKey },
+                new RedisValue[] { instanceId, owner, connectionId, pool, capacity }).ConfigureAwait(false);
+            return (int)result == 1;
+        }
+
+        public override async Task<string?> FindInstanceConnectionIdAsync(string instanceId, CancellationToken cancellationToken = default) {
+            var database = _database ?? throw new InvalidOperationException("SignalARRR Redis backplane has not been started.");
+            cancellationToken.ThrowIfCancellationRequested();
+            return (string?)await database.HashGetAsync(InstanceRegistryKey, "connection:" + instanceId)
+                .WaitAsync(cancellationToken).ConfigureAwait(false);
+        }
+
+        private string InstanceRegistryKey => $"{_options.ChannelPrefix}:instances";
+
         public override async Task UnregisterConnectionAsync(string connectionId, CancellationToken cancellationToken = default) {
             if (_database == null) {
                 return;

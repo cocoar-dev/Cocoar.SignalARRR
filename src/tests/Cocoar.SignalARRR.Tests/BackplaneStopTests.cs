@@ -68,6 +68,12 @@ public class BackplaneStopTests {
             return Task.CompletedTask;
         }
         public override Task<TimeSpan?> PingAsync(CancellationToken cancellationToken = default) => Task.FromResult<TimeSpan?>(TimeSpan.Zero);
+        public override Task<bool> RegisterInstanceAsync(string instanceId, string owner, string connectionId, int capacity, CancellationToken cancellationToken = default)
+            => throw new NotSupportedException();
+
+        public override Task<string?> FindInstanceConnectionIdAsync(string instanceId, CancellationToken cancellationToken = default)
+            => throw new NotSupportedException();
+
         public override Task UnregisterConnectionAsync(string connectionId, CancellationToken cancellationToken = default) => Task.CompletedTask;
         public override Task<IReadOnlyList<SignalARRRConnectionRegistration>> FindConnectionsAsync(
             Type hubType, string? groupName = null, string? userId = null,
