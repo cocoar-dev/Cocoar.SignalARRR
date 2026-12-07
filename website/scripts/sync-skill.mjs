@@ -37,6 +37,7 @@ const SECTIONS = [
       'guide/server/authorization.md',
       'guide/server/client-manager.md',
       'guide/server/contracts-wire-names.md',
+      'guide/server/durable-calls.md',
       'guide/server/backplane.md',
     ],
   },

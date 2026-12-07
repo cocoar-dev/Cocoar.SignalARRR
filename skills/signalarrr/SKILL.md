@@ -50,9 +50,10 @@ bottom says which page answers what.
 - **`WithHub<T>()` returns an `IClientQuery`, not a sequence.** Filter with `WithGroup`, `WithUser`
   and `WithAttribute`, which span the cluster; `WithLocalFilter(predicate)` and `LocalClients()`
   are node-local by name.
-- **Server-to-client calls use SignalR client results natively.** Register handlers with
-  `RegisterInterface` (.NET), `onServerMethod` (TypeScript, Swift, Kotlin) or the interface
-  handler before connecting; `On()` on the raw `HubConnection` is not the contract path.
+- **Server-to-client handlers use contract wire names.** Register them with `RegisterInterface`
+  (.NET), `onServerMethod` (TypeScript, Swift, Kotlin), or the interface handler. Ordinary calls
+  use SignalR client results. Mark a contract method `[Durable]` and call it through
+  `ClientManager.GetInstance(id)` to keep waiting across a disconnect.
 - **Every .NET contract needs `[SignalARRRContract]`**, on .NET Framework too: proxies and the
   dispatchers that receive server calls are source-generated, and there is no runtime fallback.
   Server-to-client contracts cannot have generic methods.
@@ -94,6 +95,7 @@ whose description matches the task; they are independent of each other.
 - [Authorization](references/guide/server/authorization.md) — [Authorize] at method, class and hub level; message-level token authentication with ChallengeAuthentication and the auth cache; transport-level authentication with client certificates, Negotiate and cookies; re-validation and mixed mode
 - [Client Manager](references/guide/server/client-manager.md) — ClientManager: query clients with IClientQuery, single-client calls, SendAsync / InvokeAllAsync / InvokeOneAsync, presence snapshots, groups, use from controllers and background services, ClientContext properties and custom attributes
 - [Contract Wire Names](references/guide/server/contracts-wire-names.md) — Declare the wire name of a contract interface (the ClassName|Method halves), the rules for it, versioning contracts side by side, and where wire names do not apply
+- [Durable calls](references/guide/server/durable-calls.md) — Mark server-to-client contract methods durable, address a stable client instance, and configure retries, deadlines, cancellation, and client stores
 - [Backplane & Clustering](references/guide/server/backplane.md) — Multi-node clustering with the Redis-compatible or PostgreSQL backplane: choosing between them, catch-up after a subscription drop, schema and permissions, cluster subjects for cluster-wide observables, distributed operations, presence, cluster semantics, rolling updates and NativeAOT
 
 ### .NET client

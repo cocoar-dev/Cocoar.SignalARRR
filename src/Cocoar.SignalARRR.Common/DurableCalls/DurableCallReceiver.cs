@@ -113,9 +113,15 @@ namespace Cocoar.SignalARRR.Common {
             await _state.Gate.WaitAsync().ConfigureAwait(false);
             try {
                 _state.Running.Remove(request.CallId);
-                if (running.Cancellation.IsCancellationRequested || _state.Terminal.ContainsKey(request.CallId)) {
+                var serverCancelled = _state.Terminal.ContainsKey(request.CallId);
+                if (running.Cancellation.IsCancellationRequested || serverCancelled) {
                     outcome = null;
-                    await _store.RemoveAsync(request.CallId).ConfigureAwait(false);
+                    // Closing this wrapper does not cancel the pending server call. Preserve
+                    // its running claim so reusing the store cannot repeat the handler's effects.
+                    if (!_lifetimeToken.IsCancellationRequested || serverCancelled ||
+                        request.Deadline <= DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()) {
+                        await _store.RemoveAsync(request.CallId).ConfigureAwait(false);
+                    }
                 } else if (outcome != null) {
                     await _store.MarkCompletedAsync(request.CallId, outcome).ConfigureAwait(false);
                 }

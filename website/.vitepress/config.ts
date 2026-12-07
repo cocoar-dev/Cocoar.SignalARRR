@@ -54,6 +54,7 @@ export const baseConfig = defineConfig({
             { text: 'Authorization', link: '/guide/server/authorization' },
             { text: 'Client Manager', link: '/guide/server/client-manager' },
             { text: 'Contract Wire Names', link: '/guide/server/contracts-wire-names' },
+            { text: 'Durable Calls', link: '/guide/server/durable-calls' },
             { text: 'Backplane & Clustering', link: '/guide/server/backplane' },
           ],
         },

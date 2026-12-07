@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Durable server-to-client calls** stay open across disconnects and reconnect by client instance ID, including across Redis and PostgreSQL nodes. Mark a contract method with `[Durable]` and invoke it through `ClientManager.GetInstance(id)`. .NET, .NET Framework, TypeScript, Kotlin and Swift reuse their existing handlers and support a replaceable client-side call store.
+
 - **`ExposeException<T>(code)` lets an exception type of the application reach the client**: an exception the pipeline does not recognize still reaches the client as `internal` with its message withheld, but a type exposed with `AddSignalARRR(o => o.ExposeException<WorkflowException>("workflow_invalid"))`, or derived from one, travels with that code, its type name and its own message, also from a stream that fails after it started and from a hub method called directly; its inner exceptions stay withheld, and an `AggregateException` is never exposed. Server methods no longer need to catch such exceptions and throw a `HARRRException` instead.
 
 ### Fixed
