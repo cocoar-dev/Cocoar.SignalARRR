@@ -19,6 +19,7 @@ import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonPrimitive
 import okhttp3.OkHttpClient
+import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.time.Duration
 
@@ -69,6 +70,16 @@ public class HARRRConnectionOptions : SignalRClientOptions() {
 
     /** The JSON configuration used to encode arguments and decode results. */
     public var json: Json = JsonValues.defaultJson
+
+    /**
+     * Identifies this client across reconnects, so the server can deliver a durable call again.
+     * Nonblank, at most 256 UTF-8 bytes. Without one, each [HARRRConnection] makes a GUID of its
+     * own, which covers automatic reconnection; set a fixed one to cover an app restart as well.
+     */
+    public var clientInstanceId: String? = null
+
+    /** Where durable calls keep their state. Defaults to an [InMemoryDurableCallStore] per connection. */
+    public var durableCallStore: DurableCallStore? = null
 }
 
 /**
@@ -88,6 +99,9 @@ public class HARRRConnection private constructor(
     public val serverTimeout: Duration,
     public val keepAliveInterval: Duration,
     public val handshakeTimeout: Duration,
+    /** The identifier the connection sends as `signalarrr-instance`; `null` when the URL was built elsewhere. */
+    public val clientInstanceId: String?,
+    durableCallStore: DurableCallStore,
 ) {
     /** Cancellation ids of running server-to-client handlers. */
     public val cancellationManager: CancellationManager = CancellationManager()
@@ -96,6 +110,16 @@ public class HARRRConnection private constructor(
     private val serverHandlers = ConcurrentHashMap<String, ServerMethodHandler>()
     private val serverStreamHandlers = ConcurrentHashMap<String, ServerStreamMethodHandler>()
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO + CoroutineName("HARRRConnection"))
+
+    private val durableCalls = DurableCallReceiver(
+        store = durableCallStore,
+        json = json,
+        invoke = { request, job -> dispatchDurableCall(request, job) },
+        sendCompletion = { callId, outcome ->
+            translateErrors { client.invoke(MethodNames.COMPLETE_DURABLE_CALL, listOf(JsonPrimitive(callId), DurableCallReceiver.encodeOutcome(outcome))) }
+        },
+        logFailure = { e -> client.logger.debug { "Could not process a durable call: ${e.message}" } },
+    )
 
     /** Observes every server request envelope before it is dispatched. */
     public var onServerRequestMessageReceived: ((ServerRequestMessage) -> Unit)? = null
@@ -134,16 +158,40 @@ public class HARRRConnection private constructor(
                 if (options.accessTokenProvider == null) options.accessTokenProvider = legacyMessage
                 legacyMessage
             }
-            val client = SignalRClient(url, options)
-            return create(client, messageProvider, options.json, options)
+            val instanceId = options.clientInstanceId ?: UUID.randomUUID().toString()
+            require(ClientInstanceHandshake.isValidInstanceId(instanceId)) {
+                "clientInstanceId must be nonblank and fit in ${ClientInstanceHandshake.MAX_INSTANCE_ID_BYTES} UTF-8 bytes."
+            }
+            val client = SignalRClient(ClientInstanceHandshake.addToUrl(url, instanceId), options)
+            return create(client, messageProvider, options.json, options, instanceId)
         }
 
-        /** Wraps an existing [SignalRClient]. */
+        /**
+         * Wraps an existing [SignalRClient]. Its URL fixes the client instance: build it with
+         * [ClientInstanceHandshake.addToUrl] to receive durable calls.
+         *
+         * @throws IllegalArgumentException when [options] sets [HARRRConnectionOptions.clientInstanceId],
+         *   which cannot reach a URL that is already built.
+         */
         public fun create(
             client: SignalRClient,
             messageAccessTokenProvider: (suspend () -> String?)? = null,
             json: Json = JsonValues.defaultJson,
             options: SignalRClientOptions = SignalRClientOptions(),
+        ): HARRRConnection {
+            require((options as? HARRRConnectionOptions)?.clientInstanceId == null) {
+                "A client instance identifier must be on the URL of a SignalRClient that is already built. " +
+                    "Use create(url) or ClientInstanceHandshake.addToUrl."
+            }
+            return create(client, messageAccessTokenProvider, json, options, null)
+        }
+
+        private fun create(
+            client: SignalRClient,
+            messageAccessTokenProvider: (suspend () -> String?)?,
+            json: Json,
+            options: SignalRClientOptions,
+            clientInstanceId: String?,
         ): HARRRConnection {
             val connection = HARRRConnection(
                 client = client,
@@ -153,6 +201,8 @@ public class HARRRConnection private constructor(
                 serverTimeout = options.serverTimeout,
                 keepAliveInterval = options.keepAliveInterval,
                 handshakeTimeout = options.handshakeTimeout,
+                clientInstanceId = clientInstanceId,
+                durableCallStore = (options as? HARRRConnectionOptions)?.durableCallStore ?: InMemoryDurableCallStore(),
             )
             connection.registerBuiltInHandlers()
             return connection
@@ -161,9 +211,28 @@ public class HARRRConnection private constructor(
 
     // ---------------------------------------------------------------- lifecycle
 
-    public suspend fun start(): Unit = client.start()
+    /** Connects, then reports again every durable outcome the server has not acknowledged yet. */
+    public suspend fun start() {
+        check(!durableCalls.isClosed) { "The HARRRConnection has been closed." }
+        client.start()
+        if (durableCalls.isClosed) {
+            client.stop()
+            error("The HARRRConnection has been closed.")
+        }
+        durableCalls.reconcile()
+    }
 
+    /**
+     * Disconnects. Running durable calls keep running: the server delivers them again, or cancels
+     * them, when this connection starts again. [close] ends them.
+     */
     public suspend fun stop(): Unit = client.stop()
+
+    /** Disconnects for good: also ends the durable calls this connection runs. */
+    public suspend fun close() {
+        durableCalls.dispose()
+        client.stop()
+    }
 
     public fun onClosed(callback: suspend (error: Throwable?) -> Unit): Unit = client.onClosed(callback)
     public fun onReconnecting(callback: suspend (error: Throwable?) -> Unit): Unit = client.onReconnecting(callback)
@@ -295,8 +364,22 @@ public class HARRRConnection private constructor(
             null
         }
 
+        client.on(MethodNames.INVOKE_DURABLE_REQUEST) { arguments ->
+            val first = arguments.firstOrNull() ?: throw InvocationFailedException("No arguments in durable request")
+            durableCalls.receive(JsonValues.decode(first, DurableRequestMessage.serializer(), json))
+            null
+        }
+
+        client.on(MethodNames.CANCEL_DURABLE_CALL) { arguments ->
+            (arguments.firstOrNull() as? JsonPrimitive)?.takeIf { it.isString }?.content?.let { durableCalls.cancel(it) }
+            null
+        }
+
+        // Durable calls are not registered with the cancellation manager: a lost connection does
+        // not end them, the server delivers them again after reconnecting.
         client.onClosed { cancellationManager.cancelAll("Connection closed") }
         client.onReconnecting { cancellationManager.cancelAll("Connection lost") }
+        client.onReconnected { scope.launch { durableCalls.reconcile() } }
     }
 
     private fun decodeServerRequest(arguments: List<JsonElement>): ServerRequestMessage {
@@ -323,6 +406,17 @@ public class HARRRConnection private constructor(
         return runHandler(request) { args -> handler(args) }
     }
 
+    /**
+     * Runs the handler of a durable call in the coroutine the receiver gives it: [job] ends only
+     * through `CancelDurableCall`, the deadline or [close], never with the connection.
+     */
+    private suspend fun dispatchDurableCall(request: DurableRequestMessage, job: kotlinx.coroutines.Job): Any? {
+        val envelope = ServerRequestMessage(id = request.callId, method = request.method, arguments = request.arguments)
+        onServerRequestMessageReceived?.invoke(envelope)
+        val handler = serverHandlers[request.method] ?: throw DurableMethodNotFoundException(request.method)
+        return handler(buildHandlerArgs(envelope, null, job))
+    }
+
     private suspend fun <R> runHandler(request: ServerRequestMessage, block: suspend (ServerMethodArgs) -> R): R = coroutineScope {
         val ids = mutableListOf<String>()
         val deferred = async {
@@ -346,7 +440,8 @@ public class HARRRConnection private constructor(
         }
     }
 
-    private suspend fun buildHandlerArgs(request: ServerRequestMessage, ids: MutableList<String>, job: kotlinx.coroutines.Job): ServerMethodArgs {
+    /** [ids] collects the token registrations to remove afterwards; `null` for a durable call, whose tokens follow [job] alone. */
+    private suspend fun buildHandlerArgs(request: ServerRequestMessage, ids: MutableList<String>?, job: kotlinx.coroutines.Job): ServerMethodArgs {
         val values = mutableListOf<Any?>()
         for (element in request.arguments ?: emptyList()) {
             val token = CancellationTokenReference.from(element)
@@ -354,8 +449,10 @@ public class HARRRConnection private constructor(
                 // Keyed on the reference's own id, not on the request's cancellationGuid: the guid
                 // cancels the call, the reference cancels this parameter, and two token parameters
                 // must be cancellable apart.
-                ids.add(token.id)
-                cancellationManager.register(token.id, job)
+                if (ids != null) {
+                    ids.add(token.id)
+                    cancellationManager.register(token.id, job)
+                }
                 values.add(ServerCancellationToken(token.id, job))
                 continue
             }
