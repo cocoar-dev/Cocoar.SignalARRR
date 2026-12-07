@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Linq;
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Threading;
@@ -552,6 +553,51 @@ namespace Cocoar.SignalARRR.Server {
             await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
         }
 
+        public override async Task<bool> RegisterInstanceAsync(string instanceId, string owner, string connectionId, int capacity, CancellationToken cancellationToken = default) {
+            var dataSource = _dataSource ?? throw new InvalidOperationException("SignalARRR Postgres backplane has not been started.");
+            var key = InstanceKey(instanceId);
+            await using var connection = await dataSource.OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
+            await using var transaction = await connection.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
+
+            await using var claim = new NpgsqlCommand(_sql.InsertInstance, connection, transaction);
+            claim.Parameters.Add(Text(key));
+            claim.Parameters.Add(Text(owner));
+            claim.Parameters.Add(Text(connectionId));
+
+            if (await claim.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false) == 1) {
+                // Commit the new owner and its charge to the pool together. On rejection the
+                // transaction rolls back the claim, so other callers cannot see it.
+                var pool = owner == ClientContext.AnonymousInstanceOwner ? "anonymous" : "authenticated";
+                await using var admit = new NpgsqlCommand(_sql.AdmitInstance, connection, transaction);
+                admit.Parameters.Add(Text("instance-count:" + pool));
+                admit.Parameters.Add(new NpgsqlParameter { NpgsqlDbType = NpgsqlDbType.Integer, Value = capacity });
+                if (await admit.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false) == 0) {
+                    return false;
+                }
+            } else {
+                await using var reconnect = new NpgsqlCommand(_sql.ReconnectInstance, connection, transaction);
+                reconnect.Parameters.Add(Text(key));
+                reconnect.Parameters.Add(Text(owner));
+                reconnect.Parameters.Add(Text(connectionId));
+                if (await reconnect.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false) == 0) {
+                    return false;
+                }
+            }
+
+            await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
+            return true;
+        }
+
+        public override async Task<string?> FindInstanceConnectionIdAsync(string instanceId, CancellationToken cancellationToken = default) {
+            var dataSource = _dataSource ?? throw new InvalidOperationException("SignalARRR Postgres backplane has not been started.");
+            await using var command = dataSource.CreateCommand(_sql.FindInstanceConnectionId);
+            command.Parameters.Add(Text(InstanceKey(instanceId)));
+            return await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false) as string;
+        }
+
+        private static string InstanceKey(string instanceId) =>
+            "instance:" + Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(instanceId)));
+
         public override async Task UnregisterConnectionAsync(string connectionId, CancellationToken cancellationToken = default) {
             var dataSource = _dataSource;
             if (dataSource == null) {
@@ -770,6 +816,10 @@ namespace Cocoar.SignalARRR.Server {
             public string PurgeMessages { get; }
             public string Ping { get; }
             public string UpsertConnection { get; }
+            public string InsertInstance { get; }
+            public string AdmitInstance { get; }
+            public string ReconnectInstance { get; }
+            public string FindInstanceConnectionId { get; }
             public string DeleteConnection { get; }
             public string LoadConnection { get; }
             public string FindConnections { get; }
@@ -808,6 +858,22 @@ namespace Cocoar.SignalARRR.Server {
                     "VALUES ($1, $2, $3, $4, $5, $6, $7, now()) " +
                     "ON CONFLICT (connection_id) DO UPDATE SET node_id = EXCLUDED.node_id, hub_type = EXCLUDED.hub_type, user_id = EXCLUDED.user_id, " +
                     "groups = EXCLUDED.groups, attribute_keys = EXCLUDED.attribute_keys, attributes = EXCLUDED.attributes, registered_at = now()";
+
+                // Ownership outlives a socket. Use a reserved registration key and a node outside
+                // the live node index so neither connection queries nor node cleanup see these rows.
+                InsertInstance =
+                    $"INSERT INTO {s}.connections (connection_id, node_id, hub_type, user_id, attributes) " +
+                    "VALUES ($1, '', '', $2, to_jsonb($3::text)) ON CONFLICT (connection_id) DO NOTHING";
+                AdmitInstance =
+                    $"INSERT INTO {s}.connections AS budget (connection_id, node_id, hub_type, attributes) " +
+                    "SELECT $1, '', '', '1'::jsonb WHERE $2 > 0 " +
+                    "ON CONFLICT (connection_id) DO UPDATE SET attributes = to_jsonb((budget.attributes)::int + 1) " +
+                    "WHERE (budget.attributes)::int < $2";
+                ReconnectInstance =
+                    $"UPDATE {s}.connections SET attributes = to_jsonb($3::text) " +
+                    "WHERE connection_id = $1 AND user_id COLLATE \"C\" = $2 COLLATE \"C\"";
+                FindInstanceConnectionId =
+                    $"SELECT attributes #>> '{{}}' FROM {s}.connections WHERE connection_id = $1";
 
                 DeleteConnection = $"DELETE FROM {s}.connections WHERE connection_id = $1";
 

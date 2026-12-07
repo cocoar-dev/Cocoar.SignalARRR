@@ -50,6 +50,30 @@ namespace Cocoar.SignalARRR.Client.FullFramework.Tests {
             }
         }
 
+        [Theory]
+        [InlineData(null)]
+        [InlineData("worker + / # ä")]
+        public async Task Client_instance_identifier_is_sent_in_the_hub_url(string configuredId) {
+            var connection = HARRRConnection.Create(
+                builder => builder.WithUrl(_fixture.ServerUrl + "/signalr/reconnecthub"),
+                options => {
+                    if (configuredId != null) {
+                        options.WithClientInstanceId(configuredId);
+                    }
+                });
+            await connection.StartAsync();
+            try {
+                var instanceId = await connection.InvokeAsync<string>("GetInstanceId");
+                if (configuredId == null) {
+                    Assert.True(Guid.TryParse(instanceId, out _));
+                } else {
+                    Assert.Equal(configuredId, instanceId);
+                }
+            } finally {
+                await connection.DisposeAsync();
+            }
+        }
+
         [Fact]
         public void Connection_credential_and_SignalRs_AccessTokenProvider_together_is_an_error() {
             Assert.Throws<InvalidOperationException>(() => HARRRConnection.Create(

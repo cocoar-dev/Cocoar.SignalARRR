@@ -56,9 +56,13 @@ builder.Services.AddSignalR()
     .AddMessagePackProtocol();
 builder.Services.AddSingleton<IUserIdProvider, QueryStringUserIdProvider>();
 
-builder.Services.AddSignalARRR(b => b
-    .AddServerMethodsFrom(typeof(TestHub).Assembly)
-    .ExposeException<WorkflowException>("workflow_invalid"));
+builder.Services.AddSignalARRR(b => {
+    b.AddServerMethodsFrom(typeof(TestHub).Assembly)
+        .ExposeException<WorkflowException>("workflow_invalid");
+    if (int.TryParse(Environment.GetEnvironmentVariable("SIGNALARRR_TEST_INSTANCE_CAPACITY"), out var capacity)) {
+        b.WithMaxTrackedClientInstances(capacity);
+    }
+});
 builder.Services.AddSignalARRRHealthChecks();
 
 // A cluster subject plus a process-lifetime subscriber, so the multi-node tests can raise an
@@ -137,6 +141,17 @@ var app = builder.Build();
 app.Services.GetRequiredService<ClusterSubjectProbe>();
 app.Lifetime.ApplicationStarted.Register(() => WriteDiagnostics("application-started"));
 app.Lifetime.ApplicationStopping.Register(() => WriteDiagnostics("application-stopping"));
+
+app.Use(async (context, next) => {
+    // Supply different handshake principals on the isolated reconnect test hub only.
+    if (context.Request.Path.StartsWithSegments("/signalr/reconnecthub")
+        && context.Request.Headers.TryGetValue("X-Test-Instance-User", out var user)) {
+        context.User = new ClaimsPrincipal(new ClaimsIdentity(new[] {
+            new Claim(ClaimTypes.Name, user.ToString())
+        }, "InstanceTest"));
+    }
+    await next(context);
+});
 
 app.MapSignalARRRHub<TestHub>("/signalr/testhub");
 
@@ -550,6 +565,11 @@ app.MapPost("/__test/invoke-attribute-all-getbyid", async (HttpContext context) 
     }
 
     return Results.Ok(items);
+});
+
+app.MapGet("/__test/client-instance", async (string instanceId, HttpContext context) => {
+    var clients = context.RequestServices.GetRequiredService<Cocoar.SignalARRR.Server.ClientManager>();
+    return Results.Ok(await clients.FindInstanceAsync<ReconnectHub>(instanceId, context.RequestAborted));
 });
 
 app.MapGet("/__test/presence-all", async (HttpContext context) => {

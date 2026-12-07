@@ -531,6 +531,7 @@ namespace Cocoar.SignalARRR.Client.FullFramework {
             var hubConnectionBuilder = new HubConnectionBuilder();
             builder(hubConnectionBuilder);
             var options = BuildOptions(optionsBuilder);
+            ConfigureInstance(hubConnectionBuilder, options.ClientInstanceId);
             var connectionCredential = options.ConnectionCredential;
             if (connectionCredential != null) {
                 // Registered after the caller's WithUrl, so it runs after the options WithUrl set.
@@ -552,6 +553,11 @@ namespace Cocoar.SignalARRR.Client.FullFramework {
         /// <exception cref="ArgumentException">A connection credential is set in <paramref name="optionsBuilder"/>.</exception>
         public static HARRRConnection Create(HubConnection hubConnection, Action<HARRRConnectionOptionsBuilder> optionsBuilder) {
             var options = BuildOptions(optionsBuilder);
+            if (options.ClientInstanceId != null) {
+                throw new ArgumentException(
+                    "A client instance identifier must be set on the URL before building a HubConnection. Use the builder overload of Create or ClientInstanceHandshake.AddToUrl.",
+                    nameof(optionsBuilder));
+            }
             if (options.ConnectionCredential != null) {
                 throw new ArgumentException(
                     "A connection credential cannot be applied to a HubConnection that is already built: SignalR fixed its AccessTokenProvider when it was built. " +
@@ -569,6 +575,7 @@ namespace Cocoar.SignalARRR.Client.FullFramework {
         public static HARRRConnection Create(Action<IHubConnectionBuilder> builder, Func<Task<string>> accessTokenProvider = null) {
             var hubConnectionBuilder = new HubConnectionBuilder();
             builder(hubConnectionBuilder);
+            ConfigureInstance(hubConnectionBuilder, null);
             return new HARRRConnection(hubConnectionBuilder.Build(), new HARRRConnectionOptions { MessageCredential = accessTokenProvider });
         }
 
@@ -579,6 +586,15 @@ namespace Cocoar.SignalARRR.Client.FullFramework {
         [Obsolete("Use Create(hubConnection, options => options.WithMessageCredential(...)).")]
         public static HARRRConnection Create(HubConnection hubConnection, Func<Task<string>> accessTokenProvider = null) {
             return new HARRRConnection(hubConnection, new HARRRConnectionOptions { MessageCredential = accessTokenProvider });
+        }
+
+        private static void ConfigureInstance(IHubConnectionBuilder builder, string? configuredId) {
+            var instanceId = configuredId ?? Guid.NewGuid().ToString("N");
+            builder.Services.Configure<HttpConnectionOptions>(httpOptions => {
+                if (httpOptions.Url != null) {
+                    httpOptions.Url = ClientInstanceHandshake.AddToUrl(httpOptions.Url, instanceId);
+                }
+            });
         }
 
         private static HARRRConnectionOptions BuildOptions(Action<HARRRConnectionOptionsBuilder> optionsBuilder) {

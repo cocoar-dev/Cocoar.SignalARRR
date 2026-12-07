@@ -104,6 +104,13 @@ namespace Cocoar.SignalARRR.Server {
         public int MaxUploadSlotsPerConnection { get; set; } = 32;
 
         /// <summary>
+        /// Maximum instance identities retained per registry, separately for authenticated and
+        /// anonymous clients. Default: 100,000 per pool. Existing owners can always reconnect.
+        /// New identities beyond the limit keep ordinary connection-bound access.
+        /// </summary>
+        public int MaxTrackedClientInstances { get; set; } = 100_000;
+
+        /// <summary>
         /// Whether client IP addresses appear in log messages. Default: false — an IP address is
         /// personal data under most privacy regimes, so logging it is a deliberate decision, not a
         /// side effect of enabling debug logging.
@@ -284,6 +291,13 @@ namespace Cocoar.SignalARRR.Server {
         /// <summary>
         /// Set how many unused upload slots one connection may hold. Default: 32. Use 0 to disable.
         /// </summary>
+        /// <summary>Sets the instance admission limit. Zero disables new claims.</summary>
+        public SignalARRRServerOptionsBuilder WithMaxTrackedClientInstances(int maxInstances) {
+            ArgumentOutOfRangeException.ThrowIfNegative(maxInstances);
+            _options.MaxTrackedClientInstances = maxInstances;
+            return this;
+        }
+
         public SignalARRRServerOptionsBuilder WithMaxUploadSlotsPerConnection(int maxSlots) {
             _options.MaxUploadSlotsPerConnection = maxSlots;
             return this;
