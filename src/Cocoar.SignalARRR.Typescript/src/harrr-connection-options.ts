@@ -1,4 +1,5 @@
 import type * as signalR from '@microsoft/signalr';
+import type { DurableCallStore } from './durable/durable-call-store.js';
 
 /** A credential: a fixed value, or a function called whenever the credential is needed. */
 export type Credential = string | (() => string | Promise<string>);
@@ -39,6 +40,21 @@ export class HARRRConnectionOptions {
    * `connectionCredential` or `credential`, not through `accessTokenFactory` here.
    */
   public httpConnectionOptions?: signalR.IHttpConnectionOptions;
+
+  /**
+   * The stable name of this client, by which the server delivers a durable call again after a
+   * reconnect. Not blank, at most 256 UTF-8 bytes. Without it, `HARRRConnection.create(url, options)`
+   * makes a GUID for the connection object, which covers reconnects but not a reload or restart;
+   * give a fixed one, together with a persistent `durableCallStore`, to cover those too.
+   *
+   * It travels in the hub URL, so it can only be added where SignalARRR builds the URL. A
+   * `HubConnection` that is already built has its URL fixed: build that URL with
+   * `withClientInstanceQuery(url, id)`, and the connection takes the id from it.
+   */
+  public clientInstanceId?: string;
+
+  /** Where durable calls are remembered. Defaults to an in-memory store per connection object. */
+  public durableCallStore?: DurableCallStore;
 
   /**
    * The message credential under its former name.
