@@ -252,7 +252,10 @@ namespace Cocoar.SignalARRR.Client {
             throw new InvalidOperationException(message.ToString());
         }
 
-        private async Task<object?> InvokeAsync(ServerRequestMessage message) {
+        internal Task<object?> InvokeDurableRequest(ServerRequestMessage message, CancellationToken cancellationToken) =>
+            InvokeAsync(message, cancellationToken);
+
+        private async Task<object?> InvokeAsync(ServerRequestMessage message, CancellationToken? durableCancellation = null) {
 
             var separator = message.Method.IndexOf(WireName.Separator);
             if (separator < 0) {
@@ -282,7 +285,7 @@ namespace Cocoar.SignalARRR.Client {
             try {
                 // Connection lifetime rather than None: the handler notices its caller's world ending
                 // even when the server never sends an explicit cancellation.
-                CancellationToken cancellationToken = _connectionLifetime.Token;
+                CancellationToken cancellationToken = durableCancellation ?? _connectionLifetime.Token;
                 if (message.CancellationGuid.HasValue) {
                     var cancellation = CancellationTokenSource.CreateLinkedTokenSource(_connectionLifetime.Token);
                     cancellationTokenSources.TryAdd(message.CancellationGuid.Value, cancellation);
@@ -290,7 +293,7 @@ namespace Cocoar.SignalARRR.Client {
                     cancellationToken = cancellation.Token;
                 }
 
-                var context = new ClientCallContext(this, cancellationToken, ownedTokenIds);
+                var context = new ClientCallContext(this, cancellationToken, ownedTokenIds, durableCancellation.HasValue);
                 var arguments = new JsonArgumentReader(message.Arguments, _connectionContext.JsonPayloadOptions, context);
 
                 object? result;
@@ -332,16 +335,22 @@ namespace Cocoar.SignalARRR.Client {
         private sealed class ClientCallContext : CallContext {
             private readonly MessageHandler _handler;
             private readonly ICollection<Guid> _ownedTokenIds;
+            private readonly bool _durable;
 
-            public ClientCallContext(MessageHandler handler, CancellationToken callCancellation, ICollection<Guid> ownedTokenIds) {
+            public ClientCallContext(MessageHandler handler, CancellationToken callCancellation, ICollection<Guid> ownedTokenIds, bool durable) {
                 _handler = handler;
                 CallCancellation = callCancellation;
                 _ownedTokenIds = ownedTokenIds;
+                _durable = durable;
             }
 
             public override CancellationToken CallCancellation { get; }
 
             public override CancellationToken ResolveCancellationToken(ArgumentReader reader, int index) {
+                if (_durable) {
+                    return CallCancellation;
+                }
+
                 var reference = index < reader.Count ? TryRead<CancellationTokenReference>(reader, index) : null;
                 if (reference == null || reference.Id == Guid.Empty) {
                     return CallCancellation;

@@ -14,6 +14,7 @@ namespace Cocoar.SignalARRR.SourceGenerator;
 [Generator]
 public class SignalARRRGenerator : IIncrementalGenerator {
     private const string AttributeFullName = "Cocoar.SignalARRR.Contracts.SignalARRRContractAttribute";
+    private const string DurableAttributeFullName = "Cocoar.SignalARRR.Contracts.DurableAttribute";
 
     public void Initialize(IncrementalGeneratorInitializationContext context) {
         var interfaceDeclarations = context.SyntaxProvider.ForAttributeWithMetadataName(
@@ -22,6 +23,18 @@ public class SignalARRRGenerator : IIncrementalGenerator {
             transform: static (ctx, ct) => ExtractInterfaceInfo(ctx, ct))
             .Where(static info => info is not null)
             .Select(static (info, _) => info!.Value);
+
+        var durableErrors = context.SyntaxProvider.ForAttributeWithMetadataName(
+            DurableAttributeFullName,
+            predicate: static (node, _) => node is MethodDeclarationSyntax,
+            transform: static (ctx, _) => ctx.TargetSymbol is IMethodSymbol method && !HasDurableSignature(method)
+                ? Diagnostic.Create(Diagnostics.InvalidDurableSignature, ctx.TargetNode.GetLocation(), method.Name)
+                : null);
+        context.RegisterSourceOutput(durableErrors, static (spc, diagnostic) => {
+            if (diagnostic is not null) {
+                spc.ReportDiagnostic(diagnostic);
+            }
+        });
 
         var collected = interfaceDeclarations.Collect();
 
@@ -237,6 +250,28 @@ public class SignalARRRGenerator : IIncrementalGenerator {
         return null;
     }
 
+    private static bool HasDurableSignature(IMethodSymbol method) {
+        var (category, elementType) = ReturnTypeClassifier.Classify(method.ReturnType);
+        return category is ReturnTypeCategory.Task or ReturnTypeCategory.TaskOfT
+            && (elementType == null || !IsStream(elementType))
+            && !method.Parameters.Any(p => IsStream(p.Type));
+    }
+
+    private static bool IsStream(ITypeSymbol type) {
+        var (category, _) = ReturnTypeClassifier.Classify(type);
+        if (category is ReturnTypeCategory.AsyncEnumerable or ReturnTypeCategory.ChannelReader or ReturnTypeCategory.Observable) {
+            return true;
+        }
+
+        for (var named = type as INamedTypeSymbol; named != null; named = named.BaseType) {
+            if (named.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat) == "global::System.IO.Stream") {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     private static ContractMethodInfo ExtractMethodInfo(IMethodSymbol method, bool isInherited, CancellationToken ct) {
         ct.ThrowIfCancellationRequested();
 
@@ -254,6 +289,8 @@ public class SignalARRRGenerator : IIncrementalGenerator {
             name: method.Name,
             wireName: MessageName(method) ?? method.Name,
             returnCategory: category,
+            isDurable: method.GetAttributes().Any(attr => attr.AttributeClass?.ToDisplayString() == DurableAttributeFullName)
+                && HasDurableSignature(method),
             returnTypeFullName: method.ReturnType.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat),
             elementTypeFullName: elementType?.ToFullyQualifiedString(),
             returnTypeSignature: method.ReturnType.ToSignatureString(),

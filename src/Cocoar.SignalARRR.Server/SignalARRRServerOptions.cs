@@ -110,6 +110,12 @@ namespace Cocoar.SignalARRR.Server {
         /// </summary>
         public int MaxTrackedClientInstances { get; set; } = 100_000;
 
+        /// <summary>The overall deadline of a durable call, including time spent offline.</summary>
+        public TimeSpan DurableCallTimeout { get; set; } = TimeSpan.FromHours(1);
+
+        /// <summary>The maximum number of durable calls retained for each client instance.</summary>
+        public int MaxDurableCallsPerInstance { get; set; } = 1000;
+
         /// <summary>
         /// Whether client IP addresses appear in log messages. Default: false — an IP address is
         /// personal data under most privacy regimes, so logging it is a deliberate decision, not a
@@ -295,6 +301,20 @@ namespace Cocoar.SignalARRR.Server {
         public SignalARRRServerOptionsBuilder WithMaxTrackedClientInstances(int maxInstances) {
             ArgumentOutOfRangeException.ThrowIfNegative(maxInstances);
             _options.MaxTrackedClientInstances = maxInstances;
+            return this;
+        }
+
+        public SignalARRRServerOptionsBuilder WithDurableCallTimeout(TimeSpan timeout) {
+            if (timeout <= TimeSpan.Zero || timeout.TotalMilliseconds > int.MaxValue) {
+                throw new ArgumentOutOfRangeException(nameof(timeout));
+            }
+            _options.DurableCallTimeout = timeout;
+            return this;
+        }
+
+        public SignalARRRServerOptionsBuilder WithMaxDurableCallsPerInstance(int maxCalls) {
+            ArgumentOutOfRangeException.ThrowIfNegativeOrZero(maxCalls);
+            _options.MaxDurableCallsPerInstance = maxCalls;
             return this;
         }
 

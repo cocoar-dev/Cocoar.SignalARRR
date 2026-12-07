@@ -15,6 +15,7 @@
   <ItemGroup>
     <Compile Include="..\Cocoar.SignalARRR.IntegrationTests\ServerUrlFile.cs" Link="ServerUrlFile.cs" />
     <Compile Include="..\Cocoar.SignalARRR.IntegrationTests\ServerUrlFileTests.cs" Link="ServerUrlFileTests.cs" />
+    <Compile Include="..\Cocoar.SignalARRR.Tests.SharedModels\IDurableTestClient.cs" Link="IDurableTestClient.cs" />
   </ItemGroup>
 
   <ItemGroup>

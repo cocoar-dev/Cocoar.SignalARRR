@@ -42,6 +42,7 @@ namespace Microsoft.Extensions.DependencyInjection {
             // and silently win, leaving a configured cluster running single-node.
             serviceCollection.TryAddSingleton<LocalSignalARRRBackplaneDispatcher>();
             serviceCollection.TryAddSingleton<ClusterSubjectRegistry>();
+            serviceCollection.TryAddSingleton<DurableCallRegistry>();
             serviceCollection.TryAddSingleton<ISignalARRRBackplane, DisabledSignalARRRBackplane>();
             serviceCollection.TryAddSingleton<ISignalARRRConnectionRegistry, DisabledSignalARRRConnectionRegistry>();
             serviceCollection.AddSingleton<ClientManager>(sp => new ClientManager(sp.GetRequiredService<IHARRRClientManager>(), sp));

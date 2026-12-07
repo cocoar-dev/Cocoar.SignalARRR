@@ -15,6 +15,7 @@ using Microsoft.AspNetCore.Http.Connections.Client;
 using Microsoft.AspNetCore.SignalR;
 using Microsoft.AspNetCore.SignalR.Client;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 
 namespace Cocoar.SignalARRR.Client {
     // IAsyncDisposable, declared rather than merely pattern-matched: `await using` compiled fine
@@ -23,6 +24,7 @@ namespace Cocoar.SignalARRR.Client {
     // disposed and its HubConnection outlived host shutdown.
     public partial class HARRRConnection : IAsyncDisposable {
         private HubConnection HubConnection { get; }
+        private readonly DurableCallReceiver _durableCalls;
         private ClientConnectionContext _connectionContext { get; }
 
 
@@ -31,6 +33,14 @@ namespace Cocoar.SignalARRR.Client {
 
             _connectionContext = connectionContext;
             HubConnection = connectionContext.GetHubConnection();
+            var logger = connectionContext.GetService<ILoggerFactory>()?.CreateLogger<HARRRConnection>();
+            _durableCalls = new DurableCallReceiver(connectionContext.DurableCallStore, connectionContext.JsonPayloadOptions,
+                InvokeDurableRequestAsync, (callId, outcome) =>
+                    HubConnection.InvokeCoreAsync(MethodNames.CompleteDurableCall, new object[] { callId, outcome }),
+                exception => logger?.LogDebug(exception, "Could not process a durable client call."));
+            HubConnection.On<DurableRequestMessage>(MethodNames.InvokeDurableRequest, _durableCalls.Receive);
+            HubConnection.On<string>(MethodNames.CancelDurableCall, _durableCalls.Cancel);
+            HubConnection.Reconnected += _ => _durableCalls.ReconcileAsync();
 
 
             // Native client results — return values are sent back to the server automatically by SignalR
@@ -223,6 +233,12 @@ namespace Cocoar.SignalARRR.Client {
             message.Arguments = args.ToArray();
         }
 
+        private Task<object?> InvokeDurableRequestAsync(DurableRequestMessage request, CancellationToken cancellationToken) {
+            var message = new ServerRequestMessage(request.Method, request.Arguments);
+            OnServerRequestMessage?.Invoke(null, new ServerRequestEventArgs(message));
+            return _connectionContext.MessageHandler.InvokeDurableRequest(message, cancellationToken);
+        }
+
         public HubConnection AsSignalRHubConnection() {
             return HubConnection;
         }
@@ -316,13 +332,15 @@ namespace Cocoar.SignalARRR.Client {
         /// that every type the registered contracts send or receive can be serialized, and fails
         /// naming all that cannot.
         /// </summary>
-        public Task StartAsync(CancellationToken cancellation = default) {
+        public async Task StartAsync(CancellationToken cancellation = default) {
             _connectionContext.MessageHandler.EnsureWireTypesSerializable();
-            return HubConnection.StartAsync(cancellation);
+            await HubConnection.StartAsync(cancellation).ConfigureAwait(false);
+            await _durableCalls.ReconcileAsync().ConfigureAwait(false);
         }
         public Task StopAsync(CancellationToken cancellation = default) => HubConnection.StopAsync(cancellation);
 
         public ValueTask DisposeAsync() {
+            _durableCalls.Dispose();
             return HubConnection.DisposeAsync();
         }
 

@@ -26,6 +26,9 @@ namespace Cocoar.SignalARRR.Server {
             return SendClientMessageAsync(clientId, MethodNames.InvokeServerMessage, serverRequestMessage, cancellationToken);
         }
 
+        public Task SendProtocolMessageAsync(string clientId, string methodName, object argument, CancellationToken cancellationToken) =>
+            HubContext.Clients.Client(clientId).SendCoreAsync(methodName, new[] { argument }, cancellationToken);
+
         public async Task<string> Challenge(string clientId) {
             var msg = new ServerRequestMessage(MethodNames.ChallengeAuthentication);
             using var ct = new CancellationTokenSource(TimeSpan.FromSeconds(30));

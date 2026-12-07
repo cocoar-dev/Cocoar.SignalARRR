@@ -1,5 +1,6 @@
 using System;
 using System.Threading.Tasks;
+using Cocoar.SignalARRR.Common;
 using Cocoar.SignalARRR.Common.Constants;
 
 namespace Cocoar.SignalARRR.Client {
@@ -19,6 +20,9 @@ namespace Cocoar.SignalARRR.Client {
     public class HARRRConnectionOptions {
         /// <summary>The instance identifier to reuse across reconnects and application restarts.</summary>
         public string? ClientInstanceId { get; set; }
+
+        /// <summary>The durable call store. Defaults to an in-process store for this connection.</summary>
+        public IDurableCallStore? DurableCallStore { get; set; }
 
 
         /// <summary>
@@ -77,6 +81,12 @@ namespace Cocoar.SignalARRR.Client {
                     nameof(instanceId));
             }
             Options.ClientInstanceId = instanceId;
+            return this;
+        }
+
+        /// <summary>Uses the application-supplied store for durable client invocations.</summary>
+        public HARRRConnectionOptionsBuilder WithDurableCallStore(IDurableCallStore store) {
+            Options.DurableCallStore = store ?? throw new ArgumentNullException(nameof(store));
             return this;
         }
 

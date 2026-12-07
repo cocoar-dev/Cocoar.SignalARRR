@@ -33,6 +33,7 @@ namespace Cocoar.SignalARRR.Client.FullFramework {
     /// </summary>
     public class HARRRConnection {
         private readonly HubConnection _hubConnection;
+        private readonly DurableCallReceiver _durableCalls;
         private readonly Func<Task<string>> _accessTokenProvider;
         private readonly JsonSerializerOptions _payloadOptions;
         private readonly ILogger _logger;
@@ -81,6 +82,13 @@ namespace Cocoar.SignalARRR.Client.FullFramework {
             // they arrive as plain .NET objects and take a JSON round-trip through the same options.
             _payloadOptions = JsonPayloadOptions(serviceProvider);
             _logger = serviceProvider?.GetService<ILoggerFactory>()?.CreateLogger<HARRRConnection>() ?? (ILogger)NullLogger.Instance;
+            _durableCalls = new DurableCallReceiver(options?.DurableCallStore ?? new InMemoryDurableCallStore(), _payloadOptions,
+                InvokeDurableRequestAsync, (callId, outcome) =>
+                    _hubConnection.InvokeCoreAsync(MethodNames.CompleteDurableCall, new object[] { callId, outcome }),
+                exception => _logger.LogDebug(exception, "Could not process a durable client call."));
+            _hubConnection.On<DurableRequestMessage>(MethodNames.InvokeDurableRequest, _durableCalls.Receive);
+            _hubConnection.On<string>(MethodNames.CancelDurableCall, _durableCalls.Cancel);
+            _hubConnection.Reconnected += _ => _durableCalls.ReconcileAsync();
 
             // Native client results — return values are sent back to the server automatically by SignalR
             _hubConnection.On<ServerRequestMessage, string>(MethodNames.ChallengeAuthentication,
@@ -321,7 +329,13 @@ namespace Cocoar.SignalARRR.Client.FullFramework {
             }
         }
 
-        private async Task<object> InvokeAsync(ServerRequestMessage message) {
+        private Task<object?> InvokeDurableRequestAsync(DurableRequestMessage request, CancellationToken cancellationToken) {
+            var message = new ServerRequestMessage(request.Method, request.Arguments);
+            OnServerRequestMessage?.Invoke(null, new ServerRequestEventArgs(message));
+            return InvokeAsync(message, cancellationToken);
+        }
+
+        private async Task<object?> InvokeAsync(ServerRequestMessage message, CancellationToken? durableCancellation = null) {
             var separator = message.Method.IndexOf(WireName.Separator);
             if (separator < 0) {
                 throw new MethodResolutionException(HARRRErrorCodes.MethodNotFound, $"Method '{message.Method}' not found!");
@@ -349,7 +363,7 @@ namespace Cocoar.SignalARRR.Client.FullFramework {
 
             try {
                 // Connection lifetime rather than None — see _connectionLifetime.
-                CancellationToken cancellationToken = _connectionLifetime.Token;
+                CancellationToken cancellationToken = durableCancellation ?? _connectionLifetime.Token;
                 if (message.CancellationGuid.HasValue) {
                     var cts = CancellationTokenSource.CreateLinkedTokenSource(_connectionLifetime.Token);
                     _cancellationTokenSources.TryAdd(message.CancellationGuid.Value, cts);
@@ -357,7 +371,7 @@ namespace Cocoar.SignalARRR.Client.FullFramework {
                     cancellationToken = cts.Token;
                 }
 
-                var arguments = new JsonArgumentReader(message.Arguments, _payloadOptions, new FullFrameworkCallContext(this, cancellationToken, ownedTokenIds));
+                var arguments = new JsonArgumentReader(message.Arguments, _payloadOptions, new FullFrameworkCallContext(this, cancellationToken, ownedTokenIds, durableCancellation.HasValue));
 
                 object result;
                 try {
@@ -392,16 +406,22 @@ namespace Cocoar.SignalARRR.Client.FullFramework {
         private sealed class FullFrameworkCallContext : CallContext {
             private readonly HARRRConnection _connection;
             private readonly ICollection<Guid> _ownedTokenIds;
+            private readonly bool _durable;
 
-            public FullFrameworkCallContext(HARRRConnection connection, CancellationToken callCancellation, ICollection<Guid> ownedTokenIds) {
+            public FullFrameworkCallContext(HARRRConnection connection, CancellationToken callCancellation, ICollection<Guid> ownedTokenIds, bool durable) {
                 _connection = connection;
                 CallCancellation = callCancellation;
                 _ownedTokenIds = ownedTokenIds;
+                _durable = durable;
             }
 
             public override CancellationToken CallCancellation { get; }
 
             public override CancellationToken ResolveCancellationToken(ArgumentReader reader, int index) {
+                if (_durable) {
+                    return CallCancellation;
+                }
+
                 var reference = index < reader.Count ? TryRead<CancellationTokenReference>(reader, index) : null;
                 if (reference == null || reference.Id == Guid.Empty) {
                     return CallCancellation;
@@ -627,10 +647,16 @@ namespace Cocoar.SignalARRR.Client.FullFramework {
         public string ConnectionId => _hubConnection.ConnectionId;
         public HubConnectionState State => _hubConnection.State;
 
-        public Task StartAsync(CancellationToken cancellation = default) => _hubConnection.StartAsync(cancellation);
+        public async Task StartAsync(CancellationToken cancellation = default) {
+            await _hubConnection.StartAsync(cancellation).ConfigureAwait(false);
+            await _durableCalls.ReconcileAsync().ConfigureAwait(false);
+        }
         public Task StopAsync(CancellationToken cancellation = default) => _hubConnection.StopAsync(cancellation);
 
-        public async Task DisposeAsync() => await _hubConnection.DisposeAsync();
+        public async Task DisposeAsync() {
+            _durableCalls.Dispose();
+            await _hubConnection.DisposeAsync();
+        }
 
         #endregion
 

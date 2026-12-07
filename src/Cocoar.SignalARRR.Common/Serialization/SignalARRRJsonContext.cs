@@ -17,6 +17,8 @@ namespace Cocoar.SignalARRR.Common.Serialization {
     /// </remarks>
     [JsonSerializable(typeof(ClientRequestMessage))]
     [JsonSerializable(typeof(ServerRequestMessage))]
+    [JsonSerializable(typeof(DurableRequestMessage))]
+    [JsonSerializable(typeof(DurableOutcome))]
     [JsonSerializable(typeof(StreamReference))]
     [JsonSerializable(typeof(CancellationTokenReference))]
     [JsonSerializable(typeof(HARRRError))]

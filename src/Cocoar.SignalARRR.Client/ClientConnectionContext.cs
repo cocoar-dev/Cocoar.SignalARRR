@@ -1,6 +1,7 @@
 using System;
 using System.Text.Json;
 using System.Threading.Tasks;
+using Cocoar.SignalARRR.Common;
 using Cocoar.SignalARRR.Common.Serialization;
 using Microsoft.AspNetCore.SignalR;
 using Microsoft.AspNetCore.SignalR.Client;
@@ -19,6 +20,7 @@ namespace Cocoar.SignalARRR.Client {
         internal Func<Task<string>> AuthorizationProvider { get; }
 
         public MessageHandler MessageHandler { get; }
+        internal IDurableCallStore DurableCallStore { get; }
 
         /// <summary>
         /// The hub protocol's JSON options, the ones SignalR reads and writes every payload with.
@@ -31,6 +33,7 @@ namespace Cocoar.SignalARRR.Client {
 
         internal ClientConnectionContext(IServiceProvider serviceProvider, HARRRConnectionOptions options) {
             _serviceProvider = serviceProvider;
+            DurableCallStore = options.DurableCallStore ?? new InMemoryDurableCallStore();
             JsonPayloadOptions = serviceProvider.GetService<IOptions<JsonHubProtocolOptions>>()?.Value.PayloadSerializerOptions
                 ?? new JsonSerializerOptions(JsonSerializerDefaults.Web);
             SignalARRRJson.AddTo(JsonPayloadOptions);
