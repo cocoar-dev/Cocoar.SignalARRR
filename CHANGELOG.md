@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [6.0.0-beta.3] - 2026-12-08
+
 ### Added
 
 - **Durable server-to-client calls** stay open across disconnects and reconnect by client instance ID, including across Redis and PostgreSQL nodes. Mark a contract method with `[Durable]` and invoke it through `ClientManager.GetInstance(id)`. .NET, .NET Framework, TypeScript, Kotlin and Swift reuse their existing handlers and support a replaceable client-side call store.
@@ -15,6 +17,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Swift client handler errors reach the server** for connection-bound calls that await a result.
 - **A generated proxy keeps the nullable types of its contract**: `Task<Item?>`, `Item?`, `Task<string?[]>` or `IAsyncEnumerable<Item?>` lost their `?` in the proxy, which then implemented the contract with warning CS8613 and told callers that an answer could never be null. Parameters kept only a top-level `?`: `List<string?>` or `Dictionary<string, Item?>` became `List<string>` and `Dictionary<string, Item>`, with warning CS8614 in the proxy and CS8620 in the dispatcher.
 - **A contract in the global namespace builds**: the generator wrote `namespace <global namespace>.SignalARRR` for it, and the build failed with errors in the generated files that did not name the cause. Its proxy and dispatcher now go into the namespace `SignalARRR`.
 
