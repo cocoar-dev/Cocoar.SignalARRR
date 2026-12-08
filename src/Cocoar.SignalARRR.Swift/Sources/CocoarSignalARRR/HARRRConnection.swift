@@ -80,20 +80,14 @@ public final class HARRRConnection: @unchecked Sendable {
             let req = try self.decodeServerRequest(from: args)
             self.onServerRequestMessageReceived?(req)
 
-            do {
-                let result = try await self.dispatchServerMethod(req)
+            let result = try await self.dispatchServerMethod(req)
 
-                // If the result contains Data, upload via HTTP and return StreamReference
-                if let data = result.value as? Data {
-                    let ref = try await self.uploadAndReturnReference(data)
-                    return ref
-                }
-
-                return result.value
-            } catch {
-                self.client.logger.error("Failed to handle server request '\(req.method)': \(error)")
-                return nil
+            // If the result contains Data, upload via HTTP and return StreamReference.
+            if let data = result.value as? Data {
+                return try await self.uploadAndReturnReference(data)
             }
+
+            return result.value
         }
 
         // Server message (fire-and-forget) — also handles streaming (StreamId)

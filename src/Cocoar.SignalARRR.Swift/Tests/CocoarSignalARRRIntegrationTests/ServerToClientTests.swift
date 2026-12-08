@@ -76,6 +76,26 @@ final class ServerToClientTests: IntegrationTestBase {
         XCTAssert(result.contains("test-42"), "Expected result to contain 'test-42', got: \(result)")
     }
 
+    func testServerCallsClient_GetById_PropagatesHandlerError() async throws {
+        struct LookupError: Error, CustomStringConvertible {
+            let description = "Swift lookup failed"
+        }
+
+        let connId = try await getConnectionId()
+        await connection.onServerMethod("TestShared.ITestClientMethods|GetById") { _ in
+            throw LookupError()
+        }
+
+        let (data, response) = try await triggerServerEndpoint(
+            "/__test/trigger-client-getbyid",
+            queryParams: ["connectionId": connId, "id": "test-42"]
+        )
+
+        let body = String(decoding: data, as: UTF8.self)
+        XCTAssertEqual(response.statusCode, 500, body)
+        XCTAssertTrue(body.contains("Swift lookup failed"), body)
+    }
+
     func testServerCallsClient_GetContent_ReturnsList() async throws {
         let connId = try await getConnectionId()
 
