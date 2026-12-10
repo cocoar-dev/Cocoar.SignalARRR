@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Concurrent;
+using System.Runtime.CompilerServices;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -7,34 +8,34 @@ using Microsoft.Extensions.Logging.Abstractions;
 namespace Cocoar.SignalARRR.Server {
 
     /// <summary>
-    /// Process-wide logger cache. <c>LoggerFactory.CreateLogger</c> serializes on a process-wide
-    /// lock, and the message pipeline used to call it per message — every RPC on every connection
+    /// Logger cache per <see cref="ILoggerFactory"/>. <c>LoggerFactory.CreateLogger</c> serializes on
+    /// a lock, and the message pipeline used to call it per message — every RPC on every connection
     /// queued on that one lock (P-1). Loggers are immutable and category names are types here, so
-    /// one instance per type for the process lifetime is exactly right.
+    /// one instance per factory and type is exactly right.
+    /// <para>
+    /// The cache is keyed by the factory, not by the process: a process that runs several hosts one
+    /// after the other must give each host the loggers of its own factory, or the later hosts write
+    /// to the disposed providers of the first. The weak table lets the factory of a disposed host,
+    /// and its loggers, be collected.
+    /// </para>
     /// </summary>
     internal static class LoggerCache {
 
-        private static readonly ConcurrentDictionary<string, ILogger> Cache = new();
+        private static readonly ConditionalWeakTable<ILoggerFactory, ConcurrentDictionary<string, ILogger>> Cache = new();
 
         internal static ILogger For(IServiceProvider serviceProvider, Type type) =>
             For(serviceProvider, type.FullName!);
 
         internal static ILogger For(IServiceProvider serviceProvider, string category) {
-            if (Cache.TryGetValue(category, out var cached)) {
-                return cached;
+            // No factory only means no ILoggerFactory was registered in THIS scope's provider: the
+            // fallback is not cached, so a later resolution with logging configured gets its logger.
+            var factory = serviceProvider.GetService<ILoggerFactory>();
+            if (factory is null) {
+                return NullLogger.Instance;
             }
 
-            var logger = serviceProvider.GetService<ILoggerFactory>()?.CreateLogger(category)
-                ?? (ILogger)NullLogger.Instance;
-
-            // A NullLogger is not cached: it only means no ILoggerFactory was registered in THIS
-            // scope's provider — a later resolution with logging configured must not be pinned to
-            // the fallback forever.
-            if (ReferenceEquals(logger, NullLogger.Instance)) {
-                return logger;
-            }
-
-            return Cache.GetOrAdd(category, logger);
+            return Cache.GetValue(factory, static _ => new ConcurrentDictionary<string, ILogger>())
+                .GetOrAdd(category, static (name, f) => f.CreateLogger(name), factory);
         }
     }
 }
