@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **Each host logs to its own logging providers, and a failing logging provider no longer hides the error of a call**: in a process that starts several hosts one after the other, such as integration tests with a server per test, every later host wrote SignalARRR's logs to the providers of the first host, which are lost once it is disposed. On Windows, the disposed EventLog provider then threw while a failed call was being logged, and the client received SignalR's generic `An unexpected error occurred invoking ...` instead of the `HARRRException`. Loggers now come from each host's own `ILoggerFactory`, and a logging provider that throws no longer replaces the error the client receives.
+
 ## [6.0.0-beta.3] - 2026-12-08
 
 ### Added

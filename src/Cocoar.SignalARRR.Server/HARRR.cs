@@ -57,6 +57,20 @@ namespace Cocoar.SignalARRR.Server {
             });
 
         /// <summary>
+        /// Writes the log entry of a <c>catch</c> block. A logging provider that throws — the EventLog
+        /// provider of a disposed host does — would otherwise leave the <c>catch</c> in place of the
+        /// exception it handles, and the client would get SignalR's generic error text. The logging
+        /// failure is dropped: there is nowhere left to report it.
+        /// </summary>
+        private void LogSafely(Action<ILogger> log) {
+            try {
+                log(Logger);
+            } catch (Exception) {
+                // Dropped on purpose, see above.
+            }
+        }
+
+        /// <summary>
         /// Gets the enhanced client context for the current connection.
         /// Provides access to client IP, user claims, authentication state, and custom attributes.
         /// </summary>
@@ -148,12 +162,12 @@ namespace Cocoar.SignalARRR.Server {
                         Context.ConnectionId);
                 }
             } catch (Exception ex) {
-                Logger.LogError(
+                LogSafely(logger => logger.LogError(
                     ex,
                     "Error in HARRR '{HubName}' on OnConnectedAsync - {ClientIp} (ConnectionId: {ConnectionId})",
                     GetType().Name,
                     _logClientIpAddresses ? Context.GetHttpContext()?.Connection.RemoteIpAddress : null,
-                    Context.ConnectionId);
+                    Context.ConnectionId));
                 throw;
             }
         }
@@ -231,11 +245,11 @@ namespace Cocoar.SignalARRR.Server {
                     }
                 }
             } catch (Exception ex) {
-                Logger.LogError(
+                LogSafely(logger => logger.LogError(
                     ex,
                     "Error in HARRR '{HubName}' on OnDisconnectedAsync - ConnectionId: {ConnectionId}",
                     GetType().Name,
-                    Context.ConnectionId);
+                    Context.ConnectionId));
                 throw;
             }
         }
@@ -263,12 +277,12 @@ namespace Cocoar.SignalARRR.Server {
             } catch (Exception ex) {
                 invocation.RecordFailure(ex);
                 var wrapped = HARRRException.Wrap(ex, _options);
-                Logger.LogError(
+                LogSafely(logger => logger.LogError(
                     ex,
                     "Error invoking message '{Method}' from ConnectionId: {ConnectionId}. Correlation id: {CorrelationId}",
                     clientMessage.Method,
                     Context.ConnectionId,
-                    wrapped.CorrelationId);
+                    wrapped.CorrelationId));
                 throw wrapped;
             }
         }
@@ -296,12 +310,12 @@ namespace Cocoar.SignalARRR.Server {
             } catch (Exception ex) {
                 invocation.RecordFailure(ex);
                 var wrapped = HARRRException.Wrap(ex, _options);
-                Logger.LogError(
+                LogSafely(logger => logger.LogError(
                     ex,
                     "Error invoking message result '{Method}' from ConnectionId: {ConnectionId}. Correlation id: {CorrelationId}",
                     clientMessage.Method,
                     Context.ConnectionId,
-                    wrapped.CorrelationId);
+                    wrapped.CorrelationId));
                 throw wrapped;
             }
         }
@@ -345,12 +359,12 @@ namespace Cocoar.SignalARRR.Server {
             } catch (Exception ex) {
                 invocation.RecordFailure(ex);
                 var wrapped = HARRRException.Wrap(ex, _options);
-                Logger.LogError(
+                LogSafely(logger => logger.LogError(
                     ex,
                     "Error sending message '{Method}' from ConnectionId: {ConnectionId}. Correlation id: {CorrelationId}",
                     clientMessage.Method,
                     Context.ConnectionId,
-                    wrapped.CorrelationId);
+                    wrapped.CorrelationId));
                 throw wrapped;
             }
         }
@@ -383,12 +397,12 @@ namespace Cocoar.SignalARRR.Server {
             } catch (Exception ex) {
                 invocation.RecordFailure(ex);
                 var wrapped = HARRRException.Wrap(ex, _options);
-                Logger.LogError(
+                LogSafely(logger => logger.LogError(
                     ex,
                     "Error streaming message '{Method}' from ConnectionId: {ConnectionId}. Correlation id: {CorrelationId}",
                     clientMessage.Method,
                     Context.ConnectionId,
-                    wrapped.CorrelationId);
+                    wrapped.CorrelationId));
                 throw wrapped;
             }
         }
@@ -410,7 +424,7 @@ namespace Cocoar.SignalARRR.Server {
                         streamId, Context.ConnectionId);
                 }
             } catch (Exception ex) {
-                Logger.LogError(ex, "Error writing stream item for StreamId: {StreamId}", streamId);
+                LogSafely(logger => logger.LogError(ex, "Error writing stream item for StreamId: {StreamId}", streamId));
             }
         }
 
@@ -429,7 +443,7 @@ namespace Cocoar.SignalARRR.Server {
                         streamId, Context.ConnectionId);
                 }
             } catch (Exception ex) {
-                Logger.LogError(ex, "Error completing stream for StreamId: {StreamId}", streamId);
+                LogSafely(logger => logger.LogError(ex, "Error completing stream for StreamId: {StreamId}", streamId));
             }
         }
 
